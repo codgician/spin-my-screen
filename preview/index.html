@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Spin My Screen — Interactive Animation Preview</title>
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <div id="file-warning" class="banner hidden">
+    ES modules require HTTP. Start the local server with <code>make preview</code> (or <code>python3 -m http.server</code> from repo root) and open <code>http://localhost:4173/preview/</code>.
+  </div>
+
+  <div class="layout">
+    <main class="stage-pane">
+      <header class="stage-header">
+        <div class="brand">
+          <span class="badge">GNOME 51</span>
+          <h1>Spin My Screen</h1>
+          <span class="subtitle">Real <code>src/effects/*.js</code> live sandbox</span>
+        </div>
+        <div class="header-actions">
+          <button id="btn-play" class="primary" title="Space">▶ Play Rotation</button>
+          <button id="btn-loop" title="Toggle auto-loop">↻ Loop: Off</button>
+        </div>
+      </header>
+
+      <div class="viewport-wrap">
+        <div id="tablet-chassis" class="tablet-chassis">
+          <div id="stage-overlay" class="stage-overlay">
+            <div id="layer-backdrop" class="layer-backdrop">
+              <img id="img-backdrop" alt="" />
+            </div>
+            <div id="layer-shadow" class="layer-shadow"></div>
+            <div id="layer-clip" class="layer-clip">
+              <div id="layer-old" class="content-layer">
+                <img id="img-old" alt="Before rotation" />
+              </div>
+              <div id="layer-new" class="content-layer">
+                <img id="img-new" alt="After rotation" />
+              </div>
+            </div>
+          </div>
+          <div class="chassis-camera" aria-hidden="true"></div>
+        </div>
+      </div>
+
+      <footer class="timeline-bar">
+        <div class="scrub-row">
+          <span class="mono" id="lbl-progress">t = 0.000</span>
+          <input id="scrubber" type="range" min="0" max="1" step="0.001" value="0" />
+          <span class="mono" id="lbl-duration">360 ms</span>
+        </div>
+        <div class="telemetry mono" id="telemetry">
+          Ready — press Space or click Play
+        </div>
+      </footer>
+    </main>
+
+    <aside class="controls-pane">
+      <section class="panel">
+        <h2>Animation Preset</h2>
+        <div id="preset-list" class="preset-grid"></div>
+        <p id="preset-summary" class="hint"></p>
+      </section>
+
+      <section class="panel">
+        <h2>Scenario</h2>
+        <div class="row">
+          <label>Turn</label>
+          <div class="seg-group" id="seg-angle">
+            <button data-angle="90" class="active">90° CW</button>
+            <button data-angle="-90">90° CCW</button>
+            <button data-angle="180">180°</button>
+          </div>
+        </div>
+        <div class="row">
+          <label>Start</label>
+          <div class="seg-group" id="seg-orient">
+            <button data-orient="landscape" class="active">Landscape → Portrait</button>
+            <button data-orient="portrait">Portrait → Landscape</button>
+          </div>
+        </div>
+        <div class="row">
+          <label>Aspect</label>
+          <div class="seg-group" id="seg-aspect">
+            <button data-aspect="3:2" class="active">3:2 (Odette)</button>
+            <button data-aspect="16:10">16:10</button>
+            <button data-aspect="16:9">16:9</button>
+          </div>
+        </div>
+        <div class="row">
+          <label>View</label>
+          <div class="seg-group" id="seg-view">
+            <button data-view="physical" class="active" title="Simulates hand turning the tablet bezel before the OS rotates">Physical Tablet</button>
+            <button data-view="framebuffer">Framebuffer</button>
+          </div>
+        </div>
+        <div class="row">
+          <label>Slow-Mo</label>
+          <div class="seg-group" id="seg-slowmo">
+            <button data-speed="0.15">0.15×</button>
+            <button data-speed="0.35">0.35×</button>
+            <button data-speed="0.6">0.6×</button>
+            <button data-speed="1" class="active">1×</button>
+          </div>
+        </div>
+        <div class="row">
+          <label>Mock UI</label>
+          <div class="seg-group" id="seg-theme">
+            <button data-theme="dark" class="active">Adwaita Dark</button>
+            <button data-theme="light">Adwaita Light</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel" id="tunables-panel">
+        <h2>Effect Tuning</h2>
+        <div class="slider-row" data-tunable="cardDipScale">
+          <div class="slider-head"><span>Card Mid-Turn Scale</span><span class="mono" id="val-cardDipScale">0.86</span></div>
+          <input id="inp-cardDipScale" type="range" min="0.70" max="1.00" step="0.01" value="0.86" />
+        </div>
+        <div class="slider-row" data-tunable="cardCornerRadius">
+          <div class="slider-head"><span>Card Corner Radius</span><span class="mono" id="val-cardCornerRadius">28 px</span></div>
+          <input id="inp-cardCornerRadius" type="range" min="0" max="64" step="1" value="28" />
+        </div>
+        <div class="slider-row" data-tunable="shortArcDegrees">
+          <div class="slider-head"><span>Short-Arc Sweep</span><span class="mono" id="val-shortArcDegrees">22°</span></div>
+          <input id="inp-shortArcDegrees" type="range" min="8" max="45" step="1" value="22" />
+        </div>
+        <div class="slider-row" data-tunable="motionBlurRadius">
+          <div class="slider-head"><span>Soft Blur Strength</span><span class="mono" id="val-motionBlurRadius">5.0 px</span></div>
+          <input id="inp-motionBlurRadius" type="range" min="0" max="16" step="0.5" value="5" />
+        </div>
+      </section>
+
+      <section class="panel">
+        <h2>Global &amp; Backdrop</h2>
+        <div class="slider-row">
+          <div class="slider-head"><span>Duration Multiplier</span><span class="mono" id="val-durationScale">1.00×</span></div>
+          <input id="inp-durationScale" type="range" min="0.40" max="2.50" step="0.05" value="1.00" />
+        </div>
+        <div class="row">
+          <label for="sel-backdrop">Backdrop</label>
+          <select id="sel-backdrop"></select>
+        </div>
+        <div class="slider-row">
+          <div class="slider-head"><span>Backdrop Blur</span><span class="mono" id="val-backdropBlurRadius">48 px</span></div>
+          <input id="inp-backdropBlurRadius" type="range" min="0" max="120" step="4" value="48" />
+        </div>
+        <div class="slider-row">
+          <div class="slider-head"><span>Backdrop Brightness</span><span class="mono" id="val-backdropBrightness">0.42</span></div>
+          <input id="inp-backdropBrightness" type="range" min="0.10" max="1.00" step="0.02" value="0.42" />
+        </div>
+      </section>
+
+      <section class="panel">
+        <h2>Custom Screenshots &amp; Export</h2>
+        <div class="upload-row">
+          <label class="file-btn">Old Frame <input id="file-old" type="file" accept="image/*" /></label>
+          <label class="file-btn">New Frame <input id="file-new" type="file" accept="image/*" /></label>
+          <button id="btn-reset-img">Reset Mock</button>
+        </div>
+        <button id="btn-copy-nix" class="full-width">Copy Home Manager dconf.settings</button>
+        <span id="copy-status" class="hint"></span>
+      </section>
+    </aside>
+  </div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

@@ -1,0 +1,46 @@
+# Spin My Screen
+
+Smooth, customizable screen rotation animations for GNOME Shell (Wayland).
+
+## Features
+
+- **4 Built-in Animation Presets**
+  - **Floating Card**: Lifts the desktop into a rounded, aspect-morphing card over a static blurred backdrop.
+  - **Short-Arc Relay**: ChromeOS-inspired ~22° directional handoff with zero stretching and crisp pacing.
+  - **Co-Rotate & Soften**: Android-style full-angle synchronized rotation with velocity soft blur.
+  - **Optical Refocus**: Calm blur-pulse depth refocus with a subtle directional tilt.
+- **High-Performance Dual-Texture Pipeline**: Captures GPU-resident `Clutter.Content` frames (`paint_to_content`) with zero CPU readback and bypasses live subtree blur/re-layout during the spin.
+- **Wayland Resize Settle Barrier**: Holds the pre-rotation snapshot briefly while visible maximized/clamped windows finish resizing, avoiding post-animation layout jumps.
+- **Interruptible & Multi-Monitor Safe**: Seamless continuity if orientation flips mid-animation; supports both sensor auto-rotation and manual DisplayConfig rotations while staying isolated to the rotating output.
+- **Native Embedded Preview, Web Sandbox & Headless Tests**: Pure JS animation math shared directly between GNOME Shell, an interactive GTK4/Cairo preview card in Preferences, a browser sandbox, and unit tests.
+
+## Commands
+
+```bash
+# Run headless unit tests (gjs or node, no display server needed)
+make test
+
+# Launch interactive browser animation previewer (http://localhost:4173/preview/)
+make preview
+
+# Launch isolated nested GNOME Shell 51 devkit session and trigger real rotations
+make nested
+make rotate-cw   # or rotate-ccw / rotate-180
+
+# Run headless GNOME 51 GPU smoke test
+make smoke
+
+# Build and install locally for GNOME Shell
+make install
+
+# Build EGO extension zip bundle
+make pack
+
+# Nix build and checks
+nix build
+nix flake check
+```
+
+## License
+
+GNU General Public License v3.0 or later ([LICENSE](LICENSE)).

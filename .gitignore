@@ -1,0 +1,6 @@
+build/
+result
+result-*
+*.shell-extension.zip
+schemas/gschemas.compiled
+.direnv/

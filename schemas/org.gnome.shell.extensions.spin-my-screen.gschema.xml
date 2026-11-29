@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="org.gnome.shell.extensions.spin-my-screen" path="/org/gnome/shell/extensions/spin-my-screen/">
+    <key name="effect" type="s">
+      <default>'floating-card'</default>
+      <summary>Rotation animation style</summary>
+      <description>Identifier of the active rotation animation effect (floating-card, short-arc, android-corotate, optical-refocus).</description>
+    </key>
+
+    <key name="duration-scale" type="d">
+      <default>1.0</default>
+      <range min="0.4" max="2.5"/>
+      <summary>Animation duration multiplier</summary>
+      <description>Global duration scale factor applied to the selected animation.</description>
+    </key>
+
+    <key name="backdrop-style" type="s">
+      <default>'auto'</default>
+      <summary>Backdrop style</summary>
+      <description>Background layer shown behind the rotating desktop (auto, blurred-frame, dark, black).</description>
+    </key>
+
+    <key name="backdrop-blur-radius" type="i">
+      <default>48</default>
+      <range min="0" max="120"/>
+      <summary>Backdrop blur radius</summary>
+      <description>Blur radius used for the static blurred backdrop layer.</description>
+    </key>
+
+    <key name="backdrop-brightness" type="d">
+      <default>0.42</default>
+      <range min="0.1" max="1.0"/>
+      <summary>Backdrop brightness</summary>
+      <description>Brightness dimming multiplier applied to the blurred backdrop layer.</description>
+    </key>
+
+    <key name="settle-timeout-ms" type="i">
+      <default>140</default>
+      <range min="0" max="400"/>
+      <summary>Wayland resize settle timeout (ms)</summary>
+      <description>Maximum time to hold the frozen pre-rotation snapshot while waiting for windows to finish resizing before starting the animation. Set to 0 to disable waiting.</description>
+    </key>
+
+    <key name="animate-half-turn" type="b">
+      <default>true</default>
+      <summary>Animate 180-degree flips</summary>
+      <description>Whether to play an animation when rotating 180 degrees.</description>
+    </key>
+
+    <key name="card-dip-scale" type="d">
+      <default>0.86</default>
+      <range min="0.70" max="1.0"/>
+      <summary>Floating card mid-turn scale</summary>
+      <description>Minimum scale of the floating card at mid-rotation.</description>
+    </key>
+
+    <key name="card-corner-radius" type="i">
+      <default>28</default>
+      <range min="0" max="64"/>
+      <summary>Floating card corner radius</summary>
+      <description>Peak rounded corner radius (in logical pixels) for the floating card.</description>
+    </key>
+
+    <key name="short-arc-degrees" type="i">
+      <default>22</default>
+      <range min="8" max="45"/>
+      <summary>Short-arc sweep angle</summary>
+      <description>Angular sweep in degrees for the ChromeOS-style short-arc relay animation.</description>
+    </key>
+
+    <key name="motion-blur-radius" type="d">
+      <default>5.0</default>
+      <range min="0.0" max="16.0"/>
+      <summary>Dynamic soft blur strength</summary>
+      <description>Peak blur radius during high-speed rotation or optical refocus.</description>
+    </key>
+  </schema>
+</schemalist>
