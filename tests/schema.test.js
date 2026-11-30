@@ -124,3 +124,11 @@ test('schema: readSettingsConfig reads all keys uniformly across runtimes', () =
     assertEqual(cfg.shortArcDegrees, 26);
     assertApprox(cfg.motionBlurRadius, 7.5);
 });
+
+test('metadata: declares both user and unlock-dialog session-modes', async () => {
+    const raw = await readTextFile('../metadata.json');
+    const meta = JSON.parse(raw);
+    assert(Array.isArray(meta['session-modes']), 'metadata.json missing session-modes array');
+    assert(meta['session-modes'].includes('user'), 'session-modes must include user');
+    assert(meta['session-modes'].includes('unlock-dialog'), 'session-modes must include unlock-dialog');
+});

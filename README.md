@@ -11,7 +11,7 @@ Smooth, customizable screen rotation animations for GNOME Shell (Wayland).
   - **Optical Refocus**: Calm blur-pulse depth refocus with a subtle directional tilt.
 - **High-Performance Dual-Texture Pipeline**: Captures GPU-resident `Clutter.Content` frames (`paint_to_content`) with zero CPU readback and bypasses live subtree blur/re-layout during the spin.
 - **Wayland Resize Settle Barrier**: Holds the pre-rotation snapshot briefly while visible maximized/clamped windows finish resizing, avoiding post-animation layout jumps.
-- **Interruptible & Multi-Monitor Safe**: Seamless continuity if orientation flips mid-animation; supports both sensor auto-rotation and manual DisplayConfig rotations while staying isolated to the rotating output.
+- **Interruptible, Lock-Screen & Multi-Monitor Safe**: Seamless continuity if orientation flips mid-animation; supports `unlock-dialog` (lock screen) with automatic boundary cleanup, sensor auto-rotation, and manual DisplayConfig rotations isolated to the rotating output.
 - **Native Embedded Preview, Web Sandbox & Headless Tests**: Pure JS animation math shared directly between GNOME Shell, an interactive GTK4/Cairo preview card in Preferences, a browser sandbox, and unit tests.
 
 ## Commands
@@ -26,6 +26,7 @@ make preview
 # Launch isolated nested GNOME Shell 51 devkit session and trigger real rotations
 make nested
 make rotate-cw   # or rotate-ccw / rotate-180
+make lock        # lock isolated devkit screen (unlock-dialog); make unlock to resume
 
 # Run headless GNOME 51 GPU smoke test
 make smoke

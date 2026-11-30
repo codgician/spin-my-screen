@@ -16,7 +16,7 @@ import {RoundedClipEffect, SoftBlurEffect} from './shaders.js';
  *
  * Maps the platform-agnostic frame descriptor emitted by effects/*.js onto
  * lightweight GPU-resident Clutter actors:
- *   overlay (monitor-clipped, reactive)
+ *   overlay (monitor-clipped; non-reactive on lock screen)
  *     ├── backdrop (static blurred texture or charcoal/black fill)
  *     ├── shadow   (soft CSS drop shadow, GPU-transformed without CSS re-parse)
  *     └── clip     (centered morphing container + optional SDF RoundedClipEffect)
@@ -46,7 +46,7 @@ export class ClutterRenderer {
      * Mount an opaque overlay immediately after monitors-changed, displaying
      * the pre-rotation snapshot counter-rotated to match the physical glass.
      */
-    mountFrozen({monitor, ctx, oldContent, backdropStyle, config}) {
+    mountFrozen({monitor, ctx, oldContent, backdropStyle, config, reactive = true}) {
         this.destroy();
         this._backdropStyle = backdropStyle;
 
@@ -59,7 +59,7 @@ export class ClutterRenderer {
             width: monitor.width,
             height: monitor.height,
             clip_to_allocation: true,
-            reactive: true,
+            reactive,
         });
 
         const backdrop = new Clutter.Actor({

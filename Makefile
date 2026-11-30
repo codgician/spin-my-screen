@@ -3,7 +3,7 @@ BUILD_DIR := build/$(UUID)
 INSTALL_DIR := $(HOME)/.local/share/gnome-shell/extensions/$(UUID)
 PREVIEW_PORT ?= 4173
 
-.PHONY: build pack install uninstall test preview nested rotate-cw rotate-ccw rotate-180 smoke clean
+.PHONY: build pack install uninstall test preview nested rotate-cw rotate-ccw rotate-180 lock unlock smoke clean
 
 build: clean
 	mkdir -p $(BUILD_DIR)/schemas
@@ -49,6 +49,12 @@ rotate-ccw:
 
 rotate-180:
 	./scripts/nested-session.sh rotate 180
+
+lock:
+	./scripts/nested-session.sh lock
+
+unlock:
+	./scripts/nested-session.sh unlock
 
 smoke:
 	./scripts/nested-session.sh smoke

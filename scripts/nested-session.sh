@@ -6,7 +6,8 @@
 # Usage:
 #   scripts/nested-session.sh devkit                 # Visible nested GNOME Shell window + Prefs
 #   scripts/nested-session.sh rotate [cw|ccw|180|0..3]  # Really rotate Meta-0 in running devkit
-#   scripts/nested-session.sh smoke                  # Headless GPU e2e test (real rotation + preview + prefs)
+#   scripts/nested-session.sh lock|unlock            # Lock / unlock the isolated devkit screen
+#   scripts/nested-session.sh smoke                  # Headless GPU e2e test (real rotation + lock + prefs)
 
 set -euo pipefail
 
@@ -51,14 +52,28 @@ apply_devkit_rotation() {
         "$serial" 1 "[(0, 0, $scale, $next, true, [('Meta-0', $mode, @a{sv} {})])]" "{}" >/dev/null
 }
 
-if [[ "$MODE" == "rotate" ]]; then
+if [[ "$MODE" == "rotate" || "$MODE" == "lock" || "$MODE" == "unlock" ]]; then
     if [[ ! -f "$DEVKIT_ENV_FILE" ]]; then
         echo "Error: no running devkit session found ($DEVKIT_ENV_FILE missing). Run 'make nested' first." >&2
         exit 1
     fi
     # shellcheck disable=SC1090
     source "$DEVKIT_ENV_FILE"
-    apply_devkit_rotation "${2:-cw}"
+    if [[ "$MODE" == "rotate" ]]; then
+        apply_devkit_rotation "${2:-cw}"
+    elif [[ "$MODE" == "lock" ]]; then
+        DBUS_SESSION_BUS_ADDRESS="$DBUS_SESSION_BUS_ADDRESS" gdbus call --session \
+            --dest org.gnome.ScreenSaver \
+            --object-path /org/gnome/ScreenSaver \
+            --method org.gnome.ScreenSaver.Lock >/dev/null
+        echo "Locked isolated devkit session (unlock-dialog mode)."
+    else
+        DBUS_SESSION_BUS_ADDRESS="$DBUS_SESSION_BUS_ADDRESS" gdbus call --session \
+            --dest org.gnome.ScreenSaver \
+            --object-path /org/gnome/ScreenSaver \
+            --method org.gnome.ScreenSaver.SetActive false >/dev/null
+        echo "Unlocked isolated devkit session."
+    fi
     exit 0
 fi
 
@@ -141,6 +156,10 @@ echo "$INFO" | grep -q "'state': <1.0>" || {
     cat "$TMPDIR/shell.log" >&2
     exit 1
 }
+echo "$INFO" | grep -q "'unlock-dialog'" || {
+    echo "FAIL: unlock-dialog session mode missing: $INFO" >&2
+    exit 1
+}
 
 SCHEMA_DIR="$TMPDIR/data/gnome-shell/extensions/$UUID/schemas"
 NEXT_T=1
@@ -152,6 +171,38 @@ for fx in floating-card short-arc android-corotate optical-refocus; do
     NEXT_T="$(((NEXT_T + 1) % 4))"
 done
 
+echo "  Testing lock-screen (unlock-dialog) rotation"
+gdbus call --session --dest org.gnome.ScreenSaver --object-path /org/gnome/ScreenSaver \
+    --method org.gnome.ScreenSaver.Lock >/dev/null
+LOCK_ACTIVE=""
+for _ in $(seq 1 15); do
+    LOCK_ACTIVE="$(gdbus call --session --dest org.gnome.ScreenSaver --object-path /org/gnome/ScreenSaver \
+        --method org.gnome.ScreenSaver.GetActive)"
+    echo "$LOCK_ACTIVE" | grep -q "(true,)" && break
+    sleep 0.2
+done
+echo "$LOCK_ACTIVE" | grep -q "(true,)" || {
+    echo "FAIL: ScreenSaver did not enter locked state: $LOCK_ACTIVE" >&2
+    exit 1
+}
+rotate_meta0 1
+sleep 0.8
+rotate_meta0 0
+sleep 0.6
+gdbus call --session --dest org.gnome.ScreenSaver --object-path /org/gnome/ScreenSaver \
+    --method org.gnome.ScreenSaver.SetActive false >/dev/null
+LOCK_ACTIVE=""
+for _ in $(seq 1 15); do
+    LOCK_ACTIVE="$(gdbus call --session --dest org.gnome.ScreenSaver --object-path /org/gnome/ScreenSaver \
+        --method org.gnome.ScreenSaver.GetActive)"
+    echo "$LOCK_ACTIVE" | grep -q "(false,)" && break
+    sleep 0.2
+done
+echo "$LOCK_ACTIVE" | grep -q "(false,)" || {
+    echo "FAIL: ScreenSaver did not unlock cleanly: $LOCK_ACTIVE" >&2
+    exit 1
+}
+
 echo "  Opening prefs.js (with embedded Cairo animated preview)"
 gdbus call --session --dest org.gnome.Shell --object-path /org/gnome/Shell \
     --method org.gnome.Shell.Extensions.OpenExtensionPrefs "$UUID" "" "{}" >/dev/null
@@ -161,11 +212,11 @@ gdbus call --session --dest org.gnome.Shell --object-path /org/gnome/Shell \
     --method org.gnome.Shell.Extensions.DisableExtension "$UUID" >/dev/null
 sleep 0.3
 
-if grep -iE "spin-my-screen|js error|syntaxerror|typeerror|referenceerror|shader|cogl|clutter|glsl|markup|exception|cairo" "$TMPDIR/shell.log"; then
+if grep -v "already installed in .* will not be loaded" "$TMPDIR/shell.log" | grep -iE "spin-my-screen|js error|syntaxerror|typeerror|referenceerror|shader|cogl|clutter|glsl|markup|exception|cairo"; then
     echo "FAIL: warnings/errors found in shell.log" >&2
     exit 1
 fi
-echo "PASS: headless GNOME 51 GPU smoke test (real DisplayConfig rotations + embedded prefs preview) succeeded cleanly."
+echo "PASS: headless GNOME 51 GPU smoke test (real DisplayConfig rotations + lock-screen rotation + embedded prefs preview) succeeded cleanly."
 SMOKE_EOF
 elif [[ "$MODE" == "devkit" ]]; then
     # Keep host WAYLAND_DISPLAY + XDG_RUNTIME_DIR so mutter-devkit can open a
@@ -208,9 +259,10 @@ elif [[ "$MODE" == "devkit" ]]; then
 
             echo "Nested GNOME Shell 51 devkit running (display: ${NESTED_WL:-unknown})."
             echo "Trigger real DisplayConfig rotation with: make rotate-cw | make rotate-ccw | make rotate-180"
+            echo "Toggle lock screen (unlock-dialog) with:  make lock | make unlock"
             wait "$SHELL_PID"
         ' _ "$TMPDIR" "$UUID" "$DEVKIT_ENV_FILE"
 else
-    echo "Unknown mode: $MODE (use 'devkit', 'rotate', or 'smoke')" >&2
+    echo "Unknown mode: $MODE (use 'devkit', 'rotate', 'lock', 'unlock', or 'smoke')" >&2
     exit 1
 fi

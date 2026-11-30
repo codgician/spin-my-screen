@@ -4,6 +4,10 @@
   "description": "Smooth, customizable screen rotation animations for GNOME Shell.",
   "url": "https://github.com/codgician/spin-my-screen",
   "settings-schema": "org.gnome.shell.extensions.spin-my-screen",
+  "session-modes": [
+    "user",
+    "unlock-dialog"
+  ],
   "shell-version": ["51"],
   "version": 1
 }

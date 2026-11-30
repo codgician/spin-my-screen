@@ -30,10 +30,12 @@ export class MutterPlatformAdapter {
         this._hooks = new Map();
         this._afterHandlers = [];
         this._controller = null;
+        this._lastSessionMode = Main.sessionMode.currentMode;
     }
 
     attach(controller) {
         this._controller = controller;
+        this._lastSessionMode = Main.sessionMode.currentMode;
 
         for (const signal of ['orientation-changed', 'sensor-active']) {
             // Mutter connects its handler before extensions enable. An emission
@@ -64,6 +66,15 @@ export class MutterPlatformAdapter {
         Main.layoutManager.connectObject('monitors-changed', () => {
             this._controller?.onMonitorsChanged();
         }, this);
+
+        Main.sessionMode.connectObject('updated', () => {
+            const current = Main.sessionMode.currentMode;
+            if (current !== this._lastSessionMode) {
+                this._lastSessionMode = current;
+                // Immediately drop any cached desktop/lockscreen frames across mode boundaries.
+                this._controller?.abort();
+            }
+        }, this);
     }
 
     detach() {
@@ -75,35 +86,19 @@ export class MutterPlatformAdapter {
             this._orientation.disconnect(handlerId);
         this._afterHandlers = [];
 
+        Main.sessionMode.disconnectObject(this);
         Main.layoutManager.disconnectObject(this);
         this._monitors.disconnectObject(this);
         this._controller = null;
         this._renderer.destroy();
     }
 
-    animationsEnabled() {
-        return St.Settings.get().enable_animations;
+    isLocked() {
+        return Main.sessionMode.isLocked || Main.sessionMode.currentMode === 'unlock-dialog';
     }
 
-    getPrimaryOrBuiltinMonitor() {
-        const builtin = this._monitors.get_monitors()
-            .find(m => m.is_builtin() && m.is_active());
-        if (builtin) {
-            const info = this.getMonitor(builtin.get_connector());
-            if (info)
-                return info;
-        }
-        const primary = Main.layoutManager.primaryMonitor;
-        if (!primary)
-            return null;
-        return {
-            index: primary.index,
-            x: primary.x,
-            y: primary.y,
-            width: primary.width,
-            height: primary.height,
-            scale: primary.geometry_scale ?? 1,
-        };
+    animationsEnabled() {
+        return St.Settings.get().enable_animations;
     }
 
     getMonitor(connector) {
@@ -154,7 +149,8 @@ export class MutterPlatformAdapter {
     }
 
     mountFrozenOverlay(params) {
-        this._renderer.mountFrozen(params);
+        // Keep the lock screen non-reactive so animations never swallow unlock input.
+        this._renderer.mountFrozen({...params, reactive: !this.isLocked()});
     }
 
     preparePlayback(params) {
@@ -404,6 +400,10 @@ export class MutterPlatformAdapter {
     }
 
     _collectResizingWindows(monitor, angle) {
+        // On the lock screen no desktop windows are visible; skip window settle waits.
+        if (this.isLocked())
+            return [];
+
         const isQuarterTurn = Math.abs(angle) === 90;
         const nextWidth = isQuarterTurn ? monitor.height : monitor.width;
         const nextHeight = isQuarterTurn ? monitor.width : monitor.height;
