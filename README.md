@@ -9,6 +9,7 @@ Smooth, customizable screen rotation animations for GNOME Shell (Wayland).
   - **Short-Arc Relay**: ChromeOS-inspired ~22° directional handoff with zero stretching and crisp pacing.
   - **Co-Rotate & Soften**: Android-style full-angle synchronized rotation with velocity soft blur.
   - **Optical Refocus**: Calm blur-pulse depth refocus with a subtle directional tilt.
+- **Backdrop Styles**: Blurred screen, blurred wallpaper, dimmed charcoal, or pure black behind the rotating card; blurred backdrops are computed once per rotation and stay static during the spin.
 - **High-Performance Dual-Texture Pipeline**: Captures GPU-resident `Clutter.Content` frames (`paint_to_content`) with zero CPU readback and bypasses live subtree blur/re-layout during the spin.
 - **Wayland Resize Settle Barrier**: Holds the pre-rotation snapshot briefly while visible maximized/clamped windows finish resizing, avoiding post-animation layout jumps.
 - **Interruptible, Lock-Screen & Multi-Monitor Safe**: Seamless continuity if orientation flips mid-animation; supports `unlock-dialog` (lock screen) with automatic boundary cleanup, sensor auto-rotation, and manual DisplayConfig rotations isolated to the rotating output.

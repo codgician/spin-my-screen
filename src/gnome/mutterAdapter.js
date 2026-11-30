@@ -289,7 +289,14 @@ export class MutterPlatformAdapter {
         };
     }
 
-    startTimeline({durationMs, onFrame, onComplete}) {
+    /**
+     * When the run carries one-time GPU setup (a blurred backdrop FBO or
+     * warm-up proxies for not-yet-primed clip/layer shaders), start the
+     * timeline only after one warm-up paint of the t=0 pose (identical to the
+     * frozen pose) so that setup never eats animation time. Runs without any
+     * start immediately.
+     */
+    startTimeline({connector, durationMs, onFrame, onComplete}) {
         const overlay = this._renderer.overlay;
         if (!overlay) {
             onComplete();
@@ -300,6 +307,32 @@ export class MutterPlatformAdapter {
         timeline.set_progress_mode(Clutter.AnimationMode.LINEAR);
 
         let stopped = false;
+        let afterPaintId = 0;
+        let idleId = 0;
+        let fallbackId = 0;
+
+        const disarmStart = () => {
+            if (afterPaintId) {
+                global.stage.disconnect(afterPaintId);
+                afterPaintId = 0;
+            }
+            if (idleId) {
+                GLib.source_remove(idleId);
+                idleId = 0;
+            }
+            if (fallbackId) {
+                GLib.source_remove(fallbackId);
+                fallbackId = 0;
+            }
+        };
+        const start = painted => {
+            disarmStart();
+            if (stopped)
+                return;
+            this._renderer.endWarmup(painted);
+            timeline.start();
+        };
+
         const newFrameId = timeline.connect('new-frame', (clock, elapsedMs) => {
             if (!stopped)
                 onFrame(clock.get_progress(), elapsedMs);
@@ -313,12 +346,35 @@ export class MutterPlatformAdapter {
             onComplete();
         });
 
-        timeline.start();
+        if (!this._renderer.needsWarmup) {
+            timeline.start();
+        } else {
+            afterPaintId = global.stage.connect('after-paint', (_stage, paintedView) => {
+                if (paintedView.name !== connector)
+                    return;
+                global.stage.disconnect(afterPaintId);
+                afterPaintId = 0;
+                // Start outside Clutter's paint cycle, before the next frame dispatch.
+                idleId = GLib.idle_add(GLib.PRIORITY_HIGH, () => {
+                    idleId = 0;
+                    start(true);
+                    return GLib.SOURCE_REMOVE;
+                });
+            });
+            // Safety net in case the connector never repaints (e.g. DPMS off).
+            fallbackId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 250, () => {
+                fallbackId = 0;
+                start(false);
+                return GLib.SOURCE_REMOVE;
+            });
+            overlay.queue_redraw();
+        }
 
         return () => {
             if (stopped)
                 return;
             stopped = true;
+            disarmStart();
             timeline.disconnect(newFrameId);
             timeline.disconnect(completedId);
             timeline.stop();

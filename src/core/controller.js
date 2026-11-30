@@ -4,6 +4,7 @@
 import {createTurnContext, dimensionsMatchRotation} from '../lib/geometry.js';
 import {DEFAULT_CONFIG, resolveBackdropStyle} from '../effects/catalog.js';
 import {getEffect, getEffectMeta} from '../effects/index.js';
+import {computeRenderNeeds} from '../lib/renderNeeds.js';
 
 export const State = Object.freeze({
     IDLE: 'IDLE',
@@ -18,7 +19,7 @@ export const State = Object.freeze({
  * Orchestrates:
  *   IDLE -> PENDING (pre-rotation capture)
  *        -> SETTLING (freeze counter-rotated oldFrame + wait for Wayland resize)
- *        -> PLAYING (same-tick offscreen capture of newFrame + timeline animation)
+ *        -> PLAYING (offscreen capture of newFrame, one warm-up frame, then timeline animation)
  *        -> IDLE (full resource teardown)
  *
  * Uses a monotonic `runId` so stale async callbacks from aborted or interrupted
@@ -216,11 +217,11 @@ export class RotationController {
                 this._cancelSettle = null;
                 this._beginPlayback({
                     runId,
+                    connector,
                     monitor,
                     ctx,
                     oldContent,
                     effect,
-                    backdropStyle,
                     config,
                 });
             },
@@ -265,7 +266,7 @@ export class RotationController {
         return null;
     }
 
-    _beginPlayback({runId, monitor, ctx, oldContent, effect, backdropStyle, config}) {
+    _beginPlayback({runId, connector, monitor, ctx, oldContent, effect, config}) {
         if (runId !== this._runId)
             return;
 
@@ -283,29 +284,30 @@ export class RotationController {
         this._state = State.PLAYING;
         this._startTimeline({
             runId,
+            connector,
             ctx,
             oldContent,
             newContent,
             effect,
-            backdropStyle,
             config,
         });
     }
 
-    _startTimeline({runId, ctx, oldContent, newContent, effect, backdropStyle, config}) {
+    _startTimeline({runId, connector, ctx, oldContent, newContent, effect, config}) {
         const durationMs = Math.max(16, effect.getDurationMs(ctx, config));
         this._platform.preparePlayback({
             ctx,
             oldContent,
             newContent,
-            backdropStyle,
-            config,
+            // Sampled off the animation clock: the timeline has not started yet.
+            renderNeeds: computeRenderNeeds(effect, ctx, config),
         });
 
         // Apply initial frame deterministically before the first tick.
         this._platform.applyFrame(effect.evaluateFrame(0, ctx, config), ctx);
 
         this._cancelTimeline = this._platform.startTimeline({
+            connector,
             durationMs,
             onFrame: (progress, elapsedMs) => {
                 if (runId !== this._runId || this._state !== State.PLAYING)

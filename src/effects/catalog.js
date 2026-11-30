@@ -17,6 +17,7 @@ export const DEFAULT_EFFECT_ID = 'floating-card';
 export const BACKDROP_STYLES = [
     {id: 'auto', label: 'Automatic (Effect Default)'},
     {id: 'blurred-frame', label: 'Blurred Screen'},
+    {id: 'blurred-wallpaper', label: 'Blurred Wallpaper'},
     {id: 'dark', label: 'Dimmed Charcoal'},
     {id: 'black', label: 'Pure Black'},
 ];

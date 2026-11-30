@@ -9,6 +9,7 @@ import {
 } from '../src/effects/catalog.js';
 import {getEffect, getEffectMeta} from '../src/effects/index.js';
 import {computeCoverScale, createTurnContext} from '../src/lib/geometry.js';
+import {SOFT_BLUR_MIN_RADIUS} from '../src/lib/renderNeeds.js';
 import {
     createEmbeddedPreviewTimings,
     evaluatePreviewStage,
@@ -43,6 +44,8 @@ const state = {
     customNewUrl: null,
     oldMockUrl: null,
     newMockUrl: null,
+    wallpaperMockUrl: null,
+    backdropUrl: null,
 };
 
 // DOM references
@@ -65,22 +68,10 @@ const presetSummaryEl = document.getElementById('preset-summary');
 const backdropSelect = document.getElementById('sel-backdrop');
 
 /**
- * Draw a crisp, realistic GNOME 51 desktop scene onto an offscreen canvas so
- * aspect-ratio morphing, font sharpness, top bar, dock, and dark/light contrast
- * can be judged faithfully without needing real screenshots.
+ * Paint the mock GNOME wallpaper (gradient + atmospheric orbs) shared by the
+ * mock desktop and the blurred-wallpaper backdrop.
  */
-function renderMockDesktop(width, height, theme, label) {
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.round(width * dpr);
-    canvas.height = Math.round(height * dpr);
-    const g = canvas.getContext('2d');
-    g.scale(dpr, dpr);
-
-    const dark = theme === 'dark';
-    const isPortrait = height > width;
-
-    // 1. Wallpaper gradient + atmospheric orbs
+function paintMockWallpaper(g, width, height, dark) {
     const bg = g.createLinearGradient(0, 0, width, height);
     if (dark) {
         bg.addColorStop(0, '#13223b');
@@ -105,6 +96,37 @@ function renderMockDesktop(width, height, theme, label) {
     orb2.addColorStop(1, 'rgba(0, 0, 0, 0)');
     g.fillStyle = orb2;
     g.fillRect(0, 0, width, height);
+}
+
+function renderMockWallpaper(width, height, theme) {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(width * dpr);
+    canvas.height = Math.round(height * dpr);
+    const g = canvas.getContext('2d');
+    g.scale(dpr, dpr);
+    paintMockWallpaper(g, width, height, theme === 'dark');
+    return canvas.toDataURL('image/png');
+}
+
+/**
+ * Draw a crisp, realistic GNOME 51 desktop scene onto an offscreen canvas so
+ * aspect-ratio morphing, font sharpness, top bar, dock, and dark/light contrast
+ * can be judged faithfully without needing real screenshots.
+ */
+function renderMockDesktop(width, height, theme, label) {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(width * dpr);
+    canvas.height = Math.round(height * dpr);
+    const g = canvas.getContext('2d');
+    g.scale(dpr, dpr);
+
+    const dark = theme === 'dark';
+    const isPortrait = height > width;
+
+    // 1. Wallpaper gradient + atmospheric orbs
+    paintMockWallpaper(g, width, height, dark);
 
     // 2. GNOME Top Panel (frosted)
     const panelH = 22;
@@ -322,10 +344,10 @@ function rebuildMockFrames() {
 
     state.oldMockUrl = renderMockDesktop(oldWidth, oldHeight, state.theme, `Before (${oldLabel})`);
     state.newMockUrl = renderMockDesktop(newWidth, newHeight, state.theme, `After (${newLabel})`);
+    state.wallpaperMockUrl = renderMockWallpaper(newWidth, newHeight, state.theme);
 
     oldImg.src = state.customOldUrl ?? state.oldMockUrl;
     newImg.src = state.customNewUrl ?? state.newMockUrl;
-    backdropImg.src = state.customNewUrl ?? state.newMockUrl;
 
     overlayEl.style.width = `${newWidth}px`;
     overlayEl.style.height = `${newHeight}px`;
@@ -392,6 +414,13 @@ function renderAtProgress(t) {
     } else {
         overlayEl.style.background = '#14161a';
         backdropEl.style.display = 'block';
+        const backdropUrl = backdropStyle === 'blurred-wallpaper'
+            ? state.wallpaperMockUrl
+            : state.customNewUrl ?? state.newMockUrl;
+        if (state.backdropUrl !== backdropUrl) {
+            state.backdropUrl = backdropUrl;
+            backdropImg.src = backdropUrl;
+        }
         const cover = computeCoverScale(ctx.newWidth, ctx.newHeight, ctx.newWidth, ctx.newHeight);
         backdropImg.style.width = `${ctx.newWidth}px`;
         backdropImg.style.height = `${ctx.newHeight}px`;
@@ -440,7 +469,7 @@ function applyLayerCss(el, layer) {
     el.style.height = `${layer.height}px`;
     el.style.opacity = layer.opacity.toFixed(3);
     el.style.transform = `translate(-50%, -50%) rotate(${layer.rotationZ.toFixed(2)}deg) scale(${layer.scaleX.toFixed(4)}, ${layer.scaleY.toFixed(4)})`;
-    el.style.filter = layer.blurRadius > 0.25 ? `blur(${layer.blurRadius.toFixed(2)}px)` : 'none';
+    el.style.filter = layer.blurRadius > SOFT_BLUR_MIN_RADIUS ? `blur(${layer.blurRadius.toFixed(2)}px)` : 'none';
 }
 
 function play() {
@@ -576,7 +605,6 @@ function buildControls() {
     wireUpload('file-new', url => {
         state.customNewUrl = url;
         newImg.src = url;
-        backdropImg.src = url;
         renderAtProgress(state.progress);
     });
     document.getElementById('btn-reset-img').addEventListener('click', () => {

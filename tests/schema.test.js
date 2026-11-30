@@ -3,6 +3,7 @@
 
 import {assert, assertApprox, assertEqual, test} from './harness.js';
 import {
+    BACKDROP_STYLES,
     DEFAULT_CONFIG,
     EFFECT_CATALOG,
     SETTINGS_SCHEMA,
@@ -45,6 +46,7 @@ function parseGSchemaKeys(xml) {
             name,
             type,
             defaultValue: parsedDefault,
+            description: (body.match(/<description>([\s\S]*?)<\/description>/)?.[1] ?? '').trim(),
             min: rangeMatch ? Number(rangeMatch[1]) : null,
             max: rangeMatch ? Number(rangeMatch[2]) : null,
         });
@@ -88,6 +90,21 @@ test('schema: gschema.xml matches SETTINGS_SCHEMA_MAP and DEFAULT_CONFIG 1:1', a
     for (const meta of EFFECT_CATALOG) {
         for (const tunable of meta.tunables ?? [])
             assert(mappedProps.has(tunable), `EFFECT_CATALOG[${meta.id}].tunables references unknown prop "${tunable}"`);
+    }
+
+    // BACKDROP_STYLES must stay in sync with DEFAULT_CONFIG, EFFECT_CATALOG, and gschema.xml.
+    const backdropIds = new Set(BACKDROP_STYLES.map(item => item.id));
+    assertEqual(backdropIds.size, BACKDROP_STYLES.length, 'duplicate id in BACKDROP_STYLES');
+    assert(backdropIds.has('auto'), 'BACKDROP_STYLES must include auto');
+    assert(backdropIds.has(DEFAULT_CONFIG.backdropStyle), `DEFAULT_CONFIG.backdropStyle "${DEFAULT_CONFIG.backdropStyle}" missing from BACKDROP_STYLES`);
+    const backdropKeyDesc = xmlKeys.get('backdrop-style')?.description ?? '';
+    for (const id of backdropIds)
+        assert(backdropKeyDesc.includes(id), `gschema.xml backdrop-style description missing "${id}"`);
+    for (const meta of EFFECT_CATALOG) {
+        assert(
+            meta.defaultBackdrop !== 'auto' && backdropIds.has(meta.defaultBackdrop),
+            `EFFECT_CATALOG[${meta.id}].defaultBackdrop "${meta.defaultBackdrop}" must be a concrete BACKDROP_STYLES id`
+        );
     }
 });
 

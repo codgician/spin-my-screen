@@ -5,13 +5,17 @@ import {assert, assertApprox, assertEqual, test} from './harness.js';
 import {DEFAULT_CONFIG, EFFECT_CATALOG} from '../src/effects/catalog.js';
 import {getEffect, listEffects} from '../src/effects/index.js';
 import {createTurnContext} from '../src/lib/geometry.js';
+import {computeRenderNeeds} from '../src/lib/renderNeeds.js';
 
 const SCENARIOS = [
     {name: '3:2 L->P CW', oldWidth: 2256, oldHeight: 1504, newWidth: 1504, newHeight: 2256, angle: 90},
     {name: '3:2 L->P CCW', oldWidth: 2256, oldHeight: 1504, newWidth: 1504, newHeight: 2256, angle: -90},
     {name: '3:2 P->L CW', oldWidth: 1504, oldHeight: 2256, newWidth: 2256, newHeight: 1504, angle: 90},
     {name: '3:2 180 flip', oldWidth: 2256, oldHeight: 1504, newWidth: 2256, newHeight: 1504, angle: 180},
+    {name: '3:2 HiDPI 1.6x L->P CW', oldWidth: 1500, oldHeight: 1000, newWidth: 1000, newHeight: 1500, angle: 90, scale: 1.6},
+    {name: '3:2 HiDPI 2x L->P CW', oldWidth: 1200, oldHeight: 800, newWidth: 800, newHeight: 1200, angle: 90, scale: 2},
     {name: '16:9 L->P CW', oldWidth: 1920, oldHeight: 1080, newWidth: 1080, newHeight: 1920, angle: 90},
+    {name: '4K 16:9 L->P CW', oldWidth: 3840, oldHeight: 2160, newWidth: 2160, newHeight: 3840, angle: 90},
     {name: 'Preview same-aspect 90', oldWidth: 2256, oldHeight: 1504, newWidth: 2256, newHeight: 1504, angle: 90},
 ];
 
@@ -161,5 +165,40 @@ test('effects: cornerRadius and blurRadius scale strictly proportionally across 
                 assertApprox(backdropBlurRatio, refBackdropBlurRatio, 1e-6, `${effectId} backdropBlurRatio @ ${s.name}`);
             }
         }
+    }
+});
+
+test('renderNeeds: default sampling catches every clip/blur use and tracks zeroed tunables', () => {
+    const variants = [{}, {cardCornerRadius: 0}, {motionBlurRadius: 0}];
+    for (const effect of listEffects()) {
+        for (const scenario of SCENARIOS) {
+            const ctx = createTurnContext({scale: 1, ...scenario});
+            for (const overrides of variants) {
+                const config = {...DEFAULT_CONFIG, effect: effect.id, ...overrides};
+                const label = `${effect.id} ${scenario.name} ${JSON.stringify(overrides)}`;
+                const sampled = computeRenderNeeds(effect, ctx, config);
+                const dense = computeRenderNeeds(effect, ctx, config, 4001);
+                assertEqual(sampled.roundedClip, dense.roundedClip, `${label} roundedClip`);
+                assertEqual(sampled.layerBlur, dense.layerBlur, `${label} layerBlur`);
+            }
+        }
+    }
+
+    // Warm-up must happen exactly when a run enables the effect, never otherwise.
+    const ctx = createTurnContext({oldWidth: 2256, oldHeight: 1504, newWidth: 1504, newHeight: 2256, angle: 90});
+    const expected = [
+        ['floating-card', {}, true, false],
+        ['floating-card', {cardCornerRadius: 0}, false, false],
+        ['short-arc', {}, false, false],
+        ['android-corotate', {}, true, true],
+        ['android-corotate', {motionBlurRadius: 0}, true, false],
+        ['optical-refocus', {}, false, true],
+        ['optical-refocus', {motionBlurRadius: 0}, false, false],
+    ];
+    for (const [id, overrides, roundedClip, layerBlur] of expected) {
+        const needs = computeRenderNeeds(getEffect(id), ctx, {...DEFAULT_CONFIG, effect: id, ...overrides});
+        const label = `${id} ${JSON.stringify(overrides)}`;
+        assertEqual(needs.roundedClip, roundedClip, `${label} roundedClip`);
+        assertEqual(needs.layerBlur, layerBlur, `${label} layerBlur`);
     }
 });

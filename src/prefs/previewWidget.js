@@ -37,16 +37,10 @@ function roundedRectPath(cr, x, y, w, h, r) {
 }
 
 /**
- * Render a clean, iconic mock GNOME Adwaita desktop (3:2 landscape or 2:3 portrait)
- * onto an offscreen Cairo.ImageSurface. Landscape shows side-by-side windows;
- * portrait genuinely reflows them vertically so 90° previews look authentic.
+ * Paint the mock GNOME wallpaper (gradient + atmospheric orbs) shared by the
+ * mock desktop and the blurred-wallpaper backdrop.
  */
-function renderMockDesktopSurface(width, height, dark) {
-    const surface = new Cairo.ImageSurface(Cairo.Format.ARGB32, width, height);
-    const cr = new Cairo.Context(surface);
-    const isPortrait = height > width;
-
-    // 1. Wallpaper gradient + atmospheric orbs
+function paintMockWallpaper(cr, width, height, dark) {
     const bg = new Cairo.LinearGradient(0, 0, width, height);
     if (dark) {
         bg.addColorStopRGB(0, 0.08, 0.14, 0.25);
@@ -81,6 +75,26 @@ function renderMockDesktopSurface(width, height, dark) {
     orb2.addColorStopRGBA(1, 0, 0, 0, 0);
     cr.setSource(orb2);
     cr.paint();
+}
+
+function renderMockWallpaperSurface(width, height, dark) {
+    const surface = new Cairo.ImageSurface(Cairo.Format.ARGB32, width, height);
+    paintMockWallpaper(new Cairo.Context(surface), width, height, dark);
+    return surface;
+}
+
+/**
+ * Render a clean, iconic mock GNOME Adwaita desktop (3:2 landscape or 2:3 portrait)
+ * onto an offscreen Cairo.ImageSurface. Landscape shows side-by-side windows;
+ * portrait genuinely reflows them vertically so 90° previews look authentic.
+ */
+function renderMockDesktopSurface(width, height, dark) {
+    const surface = new Cairo.ImageSurface(Cairo.Format.ARGB32, width, height);
+    const cr = new Cairo.Context(surface);
+    const isPortrait = height > width;
+
+    // 1. Wallpaper gradient + atmospheric orbs
+    paintMockWallpaper(cr, width, height, dark);
 
     // 2. GNOME Top Bar
     const panelH = 14;
@@ -403,20 +417,26 @@ export class EmbeddedPreviewCard {
             landscapeSoft: createSoftSurface(landscape, 3.5),
             portrait,
             portraitSoft: createSoftSurface(portrait, 3.5),
+            landscapeWallpaper: renderMockWallpaperSurface(MOCK_LONG, MOCK_SHORT, dark),
+            portraitWallpaper: renderMockWallpaperSurface(MOCK_SHORT, MOCK_LONG, dark),
         };
         this._backdropBlurCache.clear();
     }
 
     /**
-     * Dynamically reflect the user's backdropBlurRadius setting (cached per
-     * quantized radius bucket so dragging the slider visibly updates blur).
+     * Dynamically reflect the user's backdropBlurRadius setting on the blurred
+     * screen or wallpaper (cached per quantized radius bucket so dragging the
+     * slider visibly updates blur).
      */
-    _getBackdropSurface(isQuarter, scaledBlurRadius) {
-        const base = isQuarter ? this._surfaces.portrait : this._surfaces.landscape;
+    _getBackdropSurface(wallpaper, isQuarter, scaledBlurRadius) {
+        const surfaces = this._surfaces;
+        const base = wallpaper
+            ? (isQuarter ? surfaces.portraitWallpaper : surfaces.landscapeWallpaper)
+            : (isQuarter ? surfaces.portrait : surfaces.landscape);
         if (scaledBlurRadius <= 0.5)
             return base;
         const bucket = Math.round(scaledBlurRadius);
-        const cacheKey = `${isQuarter ? 'P' : 'L'}:${bucket}`;
+        const cacheKey = `${wallpaper ? 'W' : 'F'}${isQuarter ? 'P' : 'L'}:${bucket}`;
         let cached = this._backdropBlurCache.get(cacheKey);
         if (!cached) {
             const downscale = clamp(1 + bucket * 0.65, 1.5, 22);
@@ -557,7 +577,8 @@ export class EmbeddedPreviewCard {
             cr.setSourceRGB(0.08, 0.09, 0.10);
             cr.paint();
         } else {
-            const blurSrc = this._getBackdropSurface(isQuarter, frame.backdrop.blurRadius);
+            const blurSrc = this._getBackdropSurface(
+                backdropStyle === 'blurred-wallpaper', isQuarter, frame.backdrop.blurRadius);
             cr.save();
             const cover = computeCoverScale(ctx.newWidth, ctx.newHeight, blurSrc.getWidth(), blurSrc.getHeight());
             const bs = cover * frame.backdrop.scale;

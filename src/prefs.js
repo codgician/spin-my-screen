@@ -218,7 +218,7 @@ export default class SpinMyScreenPreferences extends ExtensionPreferences {
 
         const blurRadiusRow = new Adw.SpinRow({
             title: 'Backdrop Blur Radius',
-            subtitle: 'Static Gaussian blur radius when using the blurred backdrop.',
+            subtitle: 'Static Gaussian blur radius for the blurred screen or wallpaper backdrop.',
             adjustment: new Gtk.Adjustment({
                 lower: 0,
                 upper: 120,
@@ -231,7 +231,7 @@ export default class SpinMyScreenPreferences extends ExtensionPreferences {
 
         const brightnessRow = new Adw.SpinRow({
             title: 'Backdrop Brightness',
-            subtitle: 'Dimming factor applied to the blurred backdrop.',
+            subtitle: 'Dimming factor applied to the blurred screen or wallpaper backdrop.',
             digits: 2,
             adjustment: new Gtk.Adjustment({
                 lower: 0.1,

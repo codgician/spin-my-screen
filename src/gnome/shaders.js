@@ -5,6 +5,8 @@ import Clutter from 'gi://Clutter';
 import Cogl from 'gi://Cogl';
 import GObject from 'gi://GObject';
 
+import {ROUNDED_CLIP_MIN_RADIUS, SOFT_BLUR_MIN_RADIUS} from '../lib/renderNeeds.js';
+
 const ROUNDED_CLIP_DECL = `
 uniform vec2 u_size;
 uniform float u_radius;
@@ -31,7 +33,7 @@ cogl_color_out *= smsMask;
  * Clutter's clip_to_allocation clips strictly to a rectangle even when an
  * St.Widget sets CSS border-radius; this lightweight offscreen fragment
  * snippet gives true anti-aliased rounded clipping on the morphing card and
- * disables itself automatically when radius <= 0.5.
+ * disables itself automatically when radius <= ROUNDED_CLIP_MIN_RADIUS.
  */
 export const RoundedClipEffect = GObject.registerClass(
 class RoundedClipEffect extends Clutter.ShaderEffect {
@@ -64,7 +66,7 @@ class RoundedClipEffect extends Clutter.ShaderEffect {
         this._width = Math.max(1, width);
         this._height = Math.max(1, height);
         this._radius = Math.max(0, radius);
-        this.enabled = this._radius > 0.5;
+        this.enabled = this._radius > ROUNDED_CLIP_MIN_RADIUS;
     }
 });
 
@@ -103,8 +105,8 @@ cogl_color_out = sum * cogl_color_in.a;
 
 /**
  * Lightweight 13-tap 2-ring Gaussian disk blur for velocity softening and
- * optical refocus. Disabled automatically when radius <= 0.25 so sharp effects
- * pay zero FBO cost.
+ * optical refocus. Disabled automatically when radius <= SOFT_BLUR_MIN_RADIUS
+ * so sharp effects pay zero FBO cost.
  */
 export const SoftBlurEffect = GObject.registerClass(
 class SoftBlurEffect extends Clutter.ShaderEffect {
@@ -135,6 +137,6 @@ class SoftBlurEffect extends Clutter.ShaderEffect {
         this._width = Math.max(1, width);
         this._height = Math.max(1, height);
         this._radius = Math.max(0, radius);
-        this.enabled = this._radius > 0.25;
+        this.enabled = this._radius > SOFT_BLUR_MIN_RADIUS;
     }
 });

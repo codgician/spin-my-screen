@@ -66,8 +66,8 @@ function createMockPlatform() {
             overlayMounted = true;
             events.push(`mountFrozen:${oldContent.tag}`);
         },
-        preparePlayback({oldContent, newContent}) {
-            events.push(`prepare:${oldContent.tag}->${newContent?.tag ?? 'live'}`);
+        preparePlayback({oldContent, newContent, renderNeeds}) {
+            events.push(`prepare:${oldContent.tag}->${newContent?.tag ?? 'live'}:clip=${+renderNeeds?.roundedClip}:blur=${+renderNeeds?.layerBlur}`);
         },
         applyFrame(frame) {
             events.push(`apply:${frame.clip.rotationZ.toFixed(1)}`);
@@ -85,9 +85,9 @@ function createMockPlatform() {
                 events.push('cancelSettle');
             };
         },
-        startTimeline({durationMs, onFrame, onComplete}) {
+        startTimeline({connector, durationMs, onFrame, onComplete}) {
             timelineCallbacks = {onFrame, onComplete};
-            events.push(`startTimeline:${durationMs}`);
+            events.push(`startTimeline:${connector}:${durationMs}`);
             return () => {
                 timelineCancelled++;
                 timelineCallbacks = null;
@@ -124,6 +124,9 @@ test('controller: full lifecycle IDLE -> PENDING -> SETTLING -> PLAYING -> IDLE'
     platform.triggerSettled();
     assertEqual(ctrl.state, State.PLAYING);
     assert(platform.events.includes('captureUnderOverlay:new-frame-2'));
+    assert(platform.events.includes('startTimeline:eDP-1:360'), 'startTimeline must receive rotating connector');
+    // Default floating-card enables the rounded clip but no layer blur.
+    assert(platform.events.includes('prepare:frame-1->new-frame-2:clip=1:blur=0'), 'preparePlayback must receive the run renderNeeds');
 
     platform.tickFrame(0.5, 180);
     platform.tickFrame(1.0, 360);
@@ -234,6 +237,7 @@ test('controller: onMonitorsChanging animates DisplayConfig rotations and ignore
     assertEqual(ctrl.state, State.SETTLING);
     platform.triggerSettled();
     assertEqual(ctrl.state, State.PLAYING);
+    assert(platform.events.includes('startTimeline:Meta-0:360'), 'DisplayConfig rotation must pass connector to startTimeline');
     platform.completeTimeline();
     assertEqual(ctrl.state, State.IDLE);
 

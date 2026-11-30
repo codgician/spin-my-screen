@@ -17,7 +17,7 @@
     <key name="backdrop-style" type="s">
       <default>'auto'</default>
       <summary>Backdrop style</summary>
-      <description>Background layer shown behind the rotating desktop (auto, blurred-frame, dark, black).</description>
+      <description>Background layer shown behind the rotating desktop (auto, blurred-frame, blurred-wallpaper, dark, black).</description>
     </key>
 
     <key name="backdrop-blur-radius" type="i">
