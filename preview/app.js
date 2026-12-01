@@ -9,13 +9,13 @@ import {
 } from '../src/effects/catalog.js';
 import {getEffect, getEffectMeta} from '../src/effects/index.js';
 import {computeCoverScale, createTurnContext} from '../src/lib/geometry.js';
-import {SOFT_BLUR_MIN_RADIUS} from '../src/lib/renderNeeds.js';
+import {computeRenderNeeds, layerBlurMix} from '../src/lib/renderNeeds.js';
 import {
     createEmbeddedPreviewTimings,
     evaluatePreviewStage,
 } from '../src/lib/previewChoreography.js';
 
-// Shell.BlurEffect's `radius` corresponds to ~2*sigma in CSS Gaussian blur().
+// Spin My Screen blur radii (Shell.BlurEffect, layer pre-blur) span ~2*sigma of CSS blur().
 const CSS_BLUR_SIGMA_RATIO = 0.5;
 
 if (window.location.protocol === 'file:')
@@ -59,6 +59,8 @@ const oldEl = document.getElementById('layer-old');
 const newEl = document.getElementById('layer-new');
 const oldImg = document.getElementById('img-old');
 const newImg = document.getElementById('img-new');
+const oldSoftImg = document.getElementById('img-old-soft');
+const newSoftImg = document.getElementById('img-new-soft');
 const scrubber = document.getElementById('scrubber');
 const lblProgress = document.getElementById('lbl-progress');
 const lblDuration = document.getElementById('lbl-duration');
@@ -346,8 +348,8 @@ function rebuildMockFrames() {
     state.newMockUrl = renderMockDesktop(newWidth, newHeight, state.theme, `After (${newLabel})`);
     state.wallpaperMockUrl = renderMockWallpaper(newWidth, newHeight, state.theme);
 
-    oldImg.src = state.customOldUrl ?? state.oldMockUrl;
-    newImg.src = state.customNewUrl ?? state.newMockUrl;
+    oldImg.src = oldSoftImg.src = state.customOldUrl ?? state.oldMockUrl;
+    newImg.src = newSoftImg.src = state.customNewUrl ?? state.newMockUrl;
 
     overlayEl.style.width = `${newWidth}px`;
     overlayEl.style.height = `${newHeight}px`;
@@ -399,6 +401,7 @@ function renderAtProgress(t) {
     }
 
     const frame = effect.evaluateFrame(effectProgress, ctx, state.config);
+    const {layerBlurRadius} = computeRenderNeeds(effect, ctx, state.config);
     const backdropStyle = resolveBackdropStyle(meta, state.config);
 
     const fitScale = Number(chassisEl.dataset.fitScale || '1');
@@ -450,8 +453,8 @@ function renderAtProgress(t) {
     clipEl.style.transform = `translate(-50%, -50%) rotate(${clip.rotationZ.toFixed(2)}deg) scale(${clip.scaleX.toFixed(4)}, ${clip.scaleY.toFixed(4)})`;
 
     // Old & new content layers
-    applyLayerCss(oldEl, oldLayer);
-    applyLayerCss(newEl, newLayer);
+    applyLayerCss(oldEl, oldSoftImg, oldLayer, layerBlurRadius);
+    applyLayerCss(newEl, newSoftImg, newLayer, layerBlurRadius);
 
     telemetryEl.textContent =
         `${phaseLabel}clip(${Math.round(clip.width)}×${Math.round(clip.height)}, rot=${clip.rotationZ.toFixed(1)}°, scale=${clip.scaleX.toFixed(2)}, r=${clip.cornerRadius.toFixed(0)}px) · ` +
@@ -459,7 +462,11 @@ function renderAtProgress(t) {
         `new(α=${newLayer.opacity.toFixed(2)}, rot=${newLayer.rotationZ.toFixed(1)}°, blur=${newLayer.blurRadius.toFixed(1)})`;
 }
 
-function applyLayerCss(el, layer) {
+/**
+ * Project one layer like the GNOME renderer: the sharp frame crossfaded toward
+ * a statically pre-blurred copy by `layerBlurMix()`, faded as one group.
+ */
+function applyLayerCss(el, softImg, layer, layerBlurRadius) {
     if (layer.opacity <= 0.002) {
         el.style.display = 'none';
         return;
@@ -469,7 +476,10 @@ function applyLayerCss(el, layer) {
     el.style.height = `${layer.height}px`;
     el.style.opacity = layer.opacity.toFixed(3);
     el.style.transform = `translate(-50%, -50%) rotate(${layer.rotationZ.toFixed(2)}deg) scale(${layer.scaleX.toFixed(4)}, ${layer.scaleY.toFixed(4)})`;
-    el.style.filter = layer.blurRadius > SOFT_BLUR_MIN_RADIUS ? `blur(${layer.blurRadius.toFixed(2)}px)` : 'none';
+    const blurMix = layerBlurMix(layer.blurRadius ?? 0, layerBlurRadius);
+    softImg.style.display = blurMix > 0 ? 'block' : 'none';
+    softImg.style.opacity = blurMix.toFixed(3);
+    softImg.style.filter = `blur(${(layerBlurRadius * CSS_BLUR_SIGMA_RATIO).toFixed(2)}px)`;
 }
 
 function play() {
@@ -599,12 +609,12 @@ function buildControls() {
     // Custom screenshot uploads
     wireUpload('file-old', url => {
         state.customOldUrl = url;
-        oldImg.src = url;
+        oldImg.src = oldSoftImg.src = url;
         renderAtProgress(state.progress);
     });
     wireUpload('file-new', url => {
         state.customNewUrl = url;
-        newImg.src = url;
+        newImg.src = newSoftImg.src = url;
         renderAtProgress(state.progress);
     });
     document.getElementById('btn-reset-img').addEventListener('click', () => {

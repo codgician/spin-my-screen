@@ -290,11 +290,10 @@ export class MutterPlatformAdapter {
     }
 
     /**
-     * When the run carries one-time GPU setup (a blurred backdrop FBO or
-     * warm-up proxies for not-yet-primed clip/layer shaders), start the
-     * timeline only after one warm-up paint of the t=0 pose (identical to the
-     * frozen pose) so that setup never eats animation time. Runs without any
-     * start immediately.
+     * When the run queues one-time GPU work (a blurred backdrop FBO or
+     * pre-blurred layer frames), start the timeline only after one warm-up
+     * paint of the t=0 pose (identical to the frozen pose) so that work never
+     * eats animation time. Runs without any start immediately.
      */
     startTimeline({connector, durationMs, onFrame, onComplete}) {
         const overlay = this._renderer.overlay;
@@ -325,12 +324,10 @@ export class MutterPlatformAdapter {
                 fallbackId = 0;
             }
         };
-        const start = painted => {
+        const start = () => {
             disarmStart();
-            if (stopped)
-                return;
-            this._renderer.endWarmup(painted);
-            timeline.start();
+            if (!stopped)
+                timeline.start();
         };
 
         const newFrameId = timeline.connect('new-frame', (clock, elapsedMs) => {
@@ -357,14 +354,14 @@ export class MutterPlatformAdapter {
                 // Start outside Clutter's paint cycle, before the next frame dispatch.
                 idleId = GLib.idle_add(GLib.PRIORITY_HIGH, () => {
                     idleId = 0;
-                    start(true);
+                    start();
                     return GLib.SOURCE_REMOVE;
                 });
             });
             // Safety net in case the connector never repaints (e.g. DPMS off).
             fallbackId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 250, () => {
                 fallbackId = 0;
-                start(false);
+                start();
                 return GLib.SOURCE_REMOVE;
             });
             overlay.queue_redraw();

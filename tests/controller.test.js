@@ -67,7 +67,7 @@ function createMockPlatform() {
             events.push(`mountFrozen:${oldContent.tag}`);
         },
         preparePlayback({oldContent, newContent, renderNeeds}) {
-            events.push(`prepare:${oldContent.tag}->${newContent?.tag ?? 'live'}:clip=${+renderNeeds?.roundedClip}:blur=${+renderNeeds?.layerBlur}`);
+            events.push(`prepare:${oldContent.tag}->${newContent?.tag ?? 'live'}:blur=${renderNeeds?.layerBlurRadius}`);
         },
         applyFrame(frame) {
             events.push(`apply:${frame.clip.rotationZ.toFixed(1)}`);
@@ -125,8 +125,8 @@ test('controller: full lifecycle IDLE -> PENDING -> SETTLING -> PLAYING -> IDLE'
     assertEqual(ctrl.state, State.PLAYING);
     assert(platform.events.includes('captureUnderOverlay:new-frame-2'));
     assert(platform.events.includes('startTimeline:eDP-1:360'), 'startTimeline must receive rotating connector');
-    // Default floating-card enables the rounded clip but no layer blur.
-    assert(platform.events.includes('prepare:frame-1->new-frame-2:clip=1:blur=0'), 'preparePlayback must receive the run renderNeeds');
+    // Default floating-card never blurs its layers, so nothing is pre-blurred.
+    assert(platform.events.includes('prepare:frame-1->new-frame-2:blur=0'), 'preparePlayback must receive the run renderNeeds');
 
     platform.tickFrame(0.5, 180);
     platform.tickFrame(1.0, 360);

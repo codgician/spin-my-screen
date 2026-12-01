@@ -168,7 +168,7 @@ test('effects: cornerRadius and blurRadius scale strictly proportionally across 
     }
 });
 
-test('renderNeeds: default sampling catches every clip/blur use and tracks zeroed tunables', () => {
+test('renderNeeds: sampled peak layer blur matches dense sampling and tracks zeroed tunables', () => {
     const variants = [{}, {cardCornerRadius: 0}, {motionBlurRadius: 0}];
     for (const effect of listEffects()) {
         for (const scenario of SCENARIOS) {
@@ -176,29 +176,28 @@ test('renderNeeds: default sampling catches every clip/blur use and tracks zeroe
             for (const overrides of variants) {
                 const config = {...DEFAULT_CONFIG, effect: effect.id, ...overrides};
                 const label = `${effect.id} ${scenario.name} ${JSON.stringify(overrides)}`;
-                const sampled = computeRenderNeeds(effect, ctx, config);
-                const dense = computeRenderNeeds(effect, ctx, config, 4001);
-                assertEqual(sampled.roundedClip, dense.roundedClip, `${label} roundedClip`);
-                assertEqual(sampled.layerBlur, dense.layerBlur, `${label} layerBlur`);
+                const sampled = computeRenderNeeds(effect, ctx, config).layerBlurRadius;
+                const dense = computeRenderNeeds(effect, ctx, config, 4001).layerBlurRadius;
+                assertEqual(sampled > 0, dense > 0, `${label} pre-blur decision`);
+                // The pre-blur radius is the crossfade target: it must be the real peak.
+                if (dense > 0)
+                    assertApprox(sampled / dense, 1, 0.01, `${label} peak layer blur`);
             }
         }
     }
 
-    // Warm-up must happen exactly when a run enables the effect, never otherwise.
+    // Pre-blur exactly when a run blurs its layers, never otherwise.
     const ctx = createTurnContext({oldWidth: 2256, oldHeight: 1504, newWidth: 1504, newHeight: 2256, angle: 90});
     const expected = [
-        ['floating-card', {}, true, false],
-        ['floating-card', {cardCornerRadius: 0}, false, false],
-        ['short-arc', {}, false, false],
-        ['android-corotate', {}, true, true],
-        ['android-corotate', {motionBlurRadius: 0}, true, false],
-        ['optical-refocus', {}, false, true],
-        ['optical-refocus', {motionBlurRadius: 0}, false, false],
+        ['floating-card', {}, false],
+        ['short-arc', {}, false],
+        ['android-corotate', {}, true],
+        ['android-corotate', {motionBlurRadius: 0}, false],
+        ['optical-refocus', {}, true],
+        ['optical-refocus', {motionBlurRadius: 0}, false],
     ];
-    for (const [id, overrides, roundedClip, layerBlur] of expected) {
-        const needs = computeRenderNeeds(getEffect(id), ctx, {...DEFAULT_CONFIG, effect: id, ...overrides});
-        const label = `${id} ${JSON.stringify(overrides)}`;
-        assertEqual(needs.roundedClip, roundedClip, `${label} roundedClip`);
-        assertEqual(needs.layerBlur, layerBlur, `${label} layerBlur`);
+    for (const [id, overrides, blurs] of expected) {
+        const {layerBlurRadius} = computeRenderNeeds(getEffect(id), ctx, {...DEFAULT_CONFIG, effect: id, ...overrides});
+        assertEqual(layerBlurRadius > 0, blurs, `${id} ${JSON.stringify(overrides)} pre-blur`);
     }
 });

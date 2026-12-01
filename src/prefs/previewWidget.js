@@ -17,6 +17,7 @@ import {
     createEmbeddedPreviewTimings,
     evaluatePreviewStage,
 } from '../lib/previewChoreography.js';
+import {computeRenderNeeds, layerBlurMix} from '../lib/renderNeeds.js';
 
 const MOCK_LONG = 360;
 const MOCK_SHORT = 240;
@@ -311,7 +312,7 @@ export class EmbeddedPreviewCard {
         this._styleHandlerId = 0;
         this._settingsHandlerId = 0;
         this._surfaces = null;
-        this._backdropBlurCache = new Map();
+        this._blurCache = new Map();
 
         this._styleManager = Adw.StyleManager.get_default();
         this._rebuildSurfaces();
@@ -410,40 +411,33 @@ export class EmbeddedPreviewCard {
 
     _rebuildSurfaces() {
         const dark = this._styleManager.dark;
-        const landscape = renderMockDesktopSurface(MOCK_LONG, MOCK_SHORT, dark);
-        const portrait = renderMockDesktopSurface(MOCK_SHORT, MOCK_LONG, dark);
         this._surfaces = {
-            landscape,
-            landscapeSoft: createSoftSurface(landscape, 3.5),
-            portrait,
-            portraitSoft: createSoftSurface(portrait, 3.5),
+            landscape: renderMockDesktopSurface(MOCK_LONG, MOCK_SHORT, dark),
+            portrait: renderMockDesktopSurface(MOCK_SHORT, MOCK_LONG, dark),
             landscapeWallpaper: renderMockWallpaperSurface(MOCK_LONG, MOCK_SHORT, dark),
             portraitWallpaper: renderMockWallpaperSurface(MOCK_SHORT, MOCK_LONG, dark),
         };
-        this._backdropBlurCache.clear();
+        this._blurCache.clear();
     }
 
     /**
-     * Dynamically reflect the user's backdropBlurRadius setting on the blurred
-     * screen or wallpaper (cached per quantized radius bucket so dragging the
-     * slider visibly updates blur).
+     * Blurred copy of a mock surface for a backdrop or pre-blurred layer,
+     * cached per quantized radius bucket so dragging a slider visibly updates
+     * the blur without re-blurring every frame.
      */
-    _getBackdropSurface(wallpaper, isQuarter, scaledBlurRadius) {
-        const surfaces = this._surfaces;
-        const base = wallpaper
-            ? (isQuarter ? surfaces.portraitWallpaper : surfaces.landscapeWallpaper)
-            : (isQuarter ? surfaces.portrait : surfaces.landscape);
-        if (scaledBlurRadius <= 0.5)
+    _getBlurredSurface(surfaceName, radius) {
+        const base = this._surfaces[surfaceName];
+        if (radius <= 0.5)
             return base;
-        const bucket = Math.round(scaledBlurRadius);
-        const cacheKey = `${wallpaper ? 'W' : 'F'}${isQuarter ? 'P' : 'L'}:${bucket}`;
-        let cached = this._backdropBlurCache.get(cacheKey);
+        const bucket = Math.round(radius);
+        const cacheKey = `${surfaceName}:${bucket}`;
+        let cached = this._blurCache.get(cacheKey);
         if (!cached) {
             const downscale = clamp(1 + bucket * 0.65, 1.5, 22);
             cached = createSoftSurface(base, downscale);
-            if (this._backdropBlurCache.size > 16)
-                this._backdropBlurCache.clear();
-            this._backdropBlurCache.set(cacheKey, cached);
+            if (this._blurCache.size > 16)
+                this._blurCache.clear();
+            this._blurCache.set(cacheKey, cached);
         }
         return cached;
     }
@@ -463,7 +457,8 @@ export class EmbeddedPreviewCard {
         const meta = getEffectMeta(effect.id);
         const effectDurationMs = effect.getDurationMs(ctx, config);
         const timings = createEmbeddedPreviewTimings(effectDurationMs, this._angle);
-        return {config, ctx, effect, meta, effectDurationMs, timings, isQuarter};
+        const {layerBlurRadius} = computeRenderNeeds(effect, ctx, config);
+        return {config, ctx, effect, meta, effectDurationMs, timings, isQuarter, layerBlurRadius};
     }
 
     _updateDurationLabel() {
@@ -510,7 +505,7 @@ export class EmbeddedPreviewCard {
     }
 
     _draw(cr, areaW, areaH) {
-        const {config, ctx, effect, meta, timings, isQuarter} = this._currentTurn();
+        const {config, ctx, effect, meta, timings, isQuarter, layerBlurRadius} = this._currentTurn();
         const dark = this._styleManager.dark;
 
         // Subtle stage backdrop inside the Adwaita card
@@ -577,8 +572,10 @@ export class EmbeddedPreviewCard {
             cr.setSourceRGB(0.08, 0.09, 0.10);
             cr.paint();
         } else {
-            const blurSrc = this._getBackdropSurface(
-                backdropStyle === 'blurred-wallpaper', isQuarter, frame.backdrop.blurRadius);
+            const wallpaper = backdropStyle === 'blurred-wallpaper';
+            const blurSrc = this._getBlurredSurface(
+                `${isQuarter ? 'portrait' : 'landscape'}${wallpaper ? 'Wallpaper' : ''}`,
+                frame.backdrop.blurRadius);
             cr.save();
             const cover = computeCoverScale(ctx.newWidth, ctx.newHeight, blurSrc.getWidth(), blurSrc.getHeight());
             const bs = cover * frame.backdrop.scale;
@@ -629,51 +626,45 @@ export class EmbeddedPreviewCard {
         roundedRectPath(cr, -clip.width / 2, -clip.height / 2, clip.width, clip.height, previewCornerR);
         cr.clip();
 
-        this._drawLayer(
-            cr,
-            this._surfaces.landscape,
-            this._surfaces.landscapeSoft,
-            oldLayer,
-            ctx.unitScale
-        );
-        this._drawLayer(
-            cr,
-            isQuarter ? this._surfaces.portrait : this._surfaces.landscape,
-            isQuarter ? this._surfaces.portraitSoft : this._surfaces.landscapeSoft,
-            newLayer,
-            ctx.unitScale
-        );
+        this._drawLayer(cr, 'landscape', oldLayer, layerBlurRadius);
+        this._drawLayer(cr, isQuarter ? 'portrait' : 'landscape', newLayer, layerBlurRadius);
         cr.restore();
 
         cr.restore();
     }
 
-    _drawLayer(cr, sharpSurface, softSurface, layer, unitScale) {
+    /**
+     * Paint one layer as the GNOME renderer does: the sharp frame crossfaded
+     * toward its pre-blurred copy by `layerBlurMix()`, then faded as a whole so
+     * the crossfade never dips in luminance.
+     */
+    _drawLayer(cr, surfaceName, layer, layerBlurRadius) {
         const alpha = clamp(layer.opacity, 0, 1);
         if (alpha <= 0.002)
             return;
 
+        const sharp = this._surfaces[surfaceName];
         cr.save();
         cr.rotate(layer.rotationZ * DEG2RAD);
         cr.scale(layer.scaleX, layer.scaleY);
+        cr.translate(-sharp.getWidth() / 2, -sharp.getHeight() / 2);
 
-        const maxRefBlur = Math.max(0.5, 8.0 * unitScale);
-        const blurMix = clamp((layer.blurRadius ?? 0) / maxRefBlur, 0, 1);
-        const w = sharpSurface.getWidth();
-        const h = sharpSurface.getHeight();
-        cr.translate(-w / 2, -h / 2);
-
-        if (blurMix < 0.99) {
-            const pSharp = new Cairo.SurfacePattern(sharpSurface);
-            pSharp.setFilter(Cairo.Filter.BILINEAR);
+        const pSharp = new Cairo.SurfacePattern(sharp);
+        pSharp.setFilter(Cairo.Filter.BILINEAR);
+        const blurMix = layerBlurMix(layer.blurRadius ?? 0, layerBlurRadius);
+        if (blurMix <= 0) {
             cr.setSource(pSharp);
-            cr.paintWithAlpha(alpha * (1 - blurMix * 0.65));
-        }
-        if (blurMix > 0.02) {
-            const pSoft = new Cairo.SurfacePattern(softSurface);
+            cr.paintWithAlpha(alpha);
+        } else {
+            cr.pushGroup();
+            cr.setSource(pSharp);
+            cr.paint();
+            const pSoft = new Cairo.SurfacePattern(this._getBlurredSurface(surfaceName, layerBlurRadius));
             pSoft.setFilter(Cairo.Filter.BILINEAR);
             cr.setSource(pSoft);
-            cr.paintWithAlpha(alpha * blurMix);
+            cr.paintWithAlpha(blurMix);
+            cr.popGroupToSource();
+            cr.paintWithAlpha(alpha);
         }
         cr.restore();
     }
@@ -700,6 +691,6 @@ export class EmbeddedPreviewCard {
             this._settingsHandlerId = 0;
         }
         this._surfaces = null;
-        this._backdropBlurCache.clear();
+        this._blurCache.clear();
     }
 }

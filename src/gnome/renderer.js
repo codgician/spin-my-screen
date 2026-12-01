@@ -8,18 +8,9 @@ import St from 'gi://St';
 import * as Background from 'resource:///org/gnome/shell/ui/background.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
+import {ROUNDED_CLIP_MIN_RADIUS, layerBlurMix} from '../lib/renderNeeds.js';
 import {clamp} from '../lib/motion.js';
-import {RoundedClipEffect, SoftBlurEffect} from './shaders.js';
-
-// Logical size of the hidden actors that prime clip/layer effect shaders.
-const WARMUP_PROXY_SIZE = 4;
-
-// Shader programs live for the whole shell process: Clutter shares one snippet
-// per effect class and Cogl caches the program by pipeline shape, so each
-// class needs priming once per process, not once per rotation. Best effort:
-// should Cogl prune an unused program, the next first-enable simply compiles
-// inside the animation, exactly as without priming.
-const primedShaders = {roundedClip: false, layerBlur: false};
+import {LayerContent, blurTexture, primeLayerShaders} from './shaders.js';
 
 /**
  * Thin Clutter scene-graph renderer for Spin My Screen.
@@ -30,17 +21,16 @@ const primedShaders = {roundedClip: false, layerBlur: false};
  *     ├── backdrop (blurred styles only: animated opacity/scale wrapper)
  *     │     └── source (post-rotation frame or wallpaper + Shell.BlurEffect)
  *     ├── shadow   (soft CSS drop shadow, GPU-transformed without CSS re-parse)
- *     └── clip     (centered morphing container + optional SDF RoundedClipEffect)
- *           ├── oldActor (Clutter.Content + optional SoftBlurEffect)
- *           └── newActor (Clutter.Content + optional SoftBlurEffect)
- *   warm-up proxies (bottom of overlay, warm-up frame only, until each effect
- *   class is primed: tiny actors with enabled RoundedClipEffect /
- *   SoftBlurEffect hidden under the opaque clip)
+ *     └── clip     (centered morphing container; clips only while a layer
+ *           │       rotates within it, axis-aligned layers draw just their part
+ *           │       inside it, so a rotated clip needs no stencil)
+ *           ├── oldActor (LayerContent: pre-blur crossfade + SDF corner mask)
+ *           └── newActor (LayerContent: pre-blur crossfade + SDF corner mask)
  *
- * The blurred source itself is never transformed or faded: any such change
- * marks it dirty and makes Shell.BlurEffect re-blur. Animating only the
- * wrapper keeps the backdrop to a single blur per rotation, after which each
- * frame just re-composites the cached result.
+ * Nothing renders through a per-frame offscreen FBO. The blurred backdrop
+ * source is never transformed or faded (any such change re-blurs it), so it
+ * blurs once per rotation; layers pre-blur their frames once per rotation
+ * and only crossfade toward them while playing.
  */
 export class ClutterRenderer {
     constructor() {
@@ -50,12 +40,10 @@ export class ClutterRenderer {
         this._bgManager = null;
         this._shadow = null;
         this._clip = null;
-        this._clipEffect = null;
         this._oldActor = null;
-        this._oldBlur = null;
         this._newActor = null;
-        this._newBlur = null;
-        this._warmupProxies = [];
+        this._layerBlurRadius = 0;
+        primeLayerShaders();
     }
 
     get overlay() {
@@ -64,10 +52,10 @@ export class ClutterRenderer {
 
     /**
      * Whether one paint must precede the timeline clock: a blurred backdrop
-     * or warm-up proxies carry one-time FBO and shader setup.
+     * or pre-blurred layers queue one-time GPU work.
      */
     get needsWarmup() {
-        return this._backdrop !== null || this._warmupProxies.length > 0;
+        return this._backdrop !== null || this._layerBlurRadius > 0;
     }
 
     /**
@@ -103,17 +91,13 @@ export class ClutterRenderer {
             clip_to_allocation: true,
         });
         clip.set_pivot_point(0.5, 0.5);
-        this._clipEffect = new RoundedClipEffect();
-        clip.add_effect(this._clipEffect);
 
         const oldActor = new Clutter.Actor({
-            content: oldContent,
+            content: new LayerContent(oldContent.get_texture()),
             width: ctx.oldWidth,
             height: ctx.oldHeight,
         });
         oldActor.set_pivot_point(0.5, 0.5);
-        this._oldBlur = new SoftBlurEffect();
-        oldActor.add_effect(this._oldBlur);
 
         const newActor = new Clutter.Actor({
             width: ctx.newWidth,
@@ -122,8 +106,6 @@ export class ClutterRenderer {
             visible: false,
         });
         newActor.set_pivot_point(0.5, 0.5);
-        this._newBlur = new SoftBlurEffect();
-        newActor.add_effect(this._newBlur);
 
         clip.add_child(oldActor);
         clip.add_child(newActor);
@@ -203,7 +185,7 @@ export class ClutterRenderer {
             return;
 
         if (newContent && this._newActor) {
-            this._newActor.content = newContent;
+            this._newActor.content = new LayerContent(newContent.get_texture());
             this._newActor.visible = true;
         }
 
@@ -221,54 +203,17 @@ export class ClutterRenderer {
         // an already visible backdrop.
         this._backdrop?.show();
 
-        this._mountWarmupProxies(newContent ?? oldContent, ctx, renderNeeds);
-    }
-
-    /**
-     * Prime the shared GLSL programs of the clip/layer effects this run will
-     * enable and this shell process has not compiled yet. The real instances
-     * must stay disabled at t = 0 (the pose is unclipped and unblurred), so
-     * tiny proxies carrying enabled instances paint once beneath the opaque
-     * full-viewport clip during the warm-up frame, invisible yet compiling the
-     * very same Cogl programs. Only compilation is primed: the proxies' own
-     * FBOs die with them, and the real instances still allocate their
-     * full-size FBOs when they first enable.
-     */
-    _mountWarmupProxies(content, ctx, {roundedClip = false, layerBlur = false} = {}) {
-        this.endWarmup(false);
-        const pending = [];
-        if (roundedClip && !primedShaders.roundedClip) {
-            const effect = new RoundedClipEffect();
-            effect.setShape(WARMUP_PROXY_SIZE, WARMUP_PROXY_SIZE, WARMUP_PROXY_SIZE / 2);
-            pending.push({kind: 'roundedClip', effect});
+        this._layerBlurRadius = renderNeeds.layerBlurRadius;
+        if (this._layerBlurRadius > 0) {
+            for (const [actor, logicalWidth] of [[this._oldActor, ctx.oldWidth], [this._newActor, ctx.newWidth]]) {
+                const content = actor.content;
+                if (!content)
+                    continue;
+                // Layer blur radii are logical px; textures hold physical texels.
+                const texelsPerPx = content.texture.get_width() / logicalWidth;
+                content.setBlurredTexture(blurTexture(content.texture, this._layerBlurRadius * texelsPerPx));
+            }
         }
-        if (layerBlur && !primedShaders.layerBlur) {
-            const effect = new SoftBlurEffect();
-            effect.setBlur(WARMUP_PROXY_SIZE, WARMUP_PROXY_SIZE, 1);
-            pending.push({kind: 'layerBlur', effect});
-        }
-        for (const {kind, effect} of pending) {
-            const actor = new Clutter.Actor({content});
-            // Centered, so it sits under the clip and away from its edges.
-            this._centerActor(actor, WARMUP_PROXY_SIZE, WARMUP_PROXY_SIZE, ctx.newWidth, ctx.newHeight);
-            actor.add_effect(effect);
-            this._overlay.insert_child_below(actor, null);
-            this._warmupProxies.push({kind, actor});
-        }
-    }
-
-    /**
-     * Drop warm-up proxies before the timeline starts. Only a real warm-up
-     * paint (`painted`) marks their shaders as primed; the timeout fallback
-     * may have fired without painting them.
-     */
-    endWarmup(painted) {
-        for (const {kind, actor} of this._warmupProxies) {
-            if (painted)
-                primedShaders[kind] = true;
-            actor.destroy();
-        }
-        this._warmupProxies = [];
     }
 
     /**
@@ -305,7 +250,6 @@ export class ClutterRenderer {
         this._clip.rotation_angle_z = clip.rotationZ;
         this._clip.set_scale(clip.scaleX, clip.scaleY);
         this._clip.opacity = Math.round(clamp(clip.opacity, 0, 1) * 255);
-        this._clipEffect.setShape(clip.width, clip.height, clip.cornerRadius);
 
         if (this._shadow) {
             const shadowAlpha = clamp(clip.shadowOpacity ?? 0, 0, 1);
@@ -325,24 +269,42 @@ export class ClutterRenderer {
             }
         }
 
-        this._applyContentLayer(this._oldActor, this._oldBlur, oldLayer, clip.width, clip.height);
-        this._applyContentLayer(this._newActor, this._newBlur, newLayer, clip.width, clip.height);
+        const clipShape = {
+            clipWidth: clip.width,
+            clipHeight: clip.height,
+            cornerRadius: clip.cornerRadius > ROUNDED_CLIP_MIN_RADIUS ? clip.cornerRadius : 0,
+            // One physical pixel in clip-local units.
+            feather: 1 / (Math.max(clip.scaleX, clip.scaleY) * (ctx.scale ?? 1)),
+        };
+        this._applyContentLayer(this._oldActor, oldLayer, clipShape);
+        this._applyContentLayer(this._newActor, newLayer, clipShape);
+
+        const needsClip = [this._oldActor, this._newActor]
+            .some(actor => actor.visible && actor.content.needsClip);
+        if (this._clip.clip_to_allocation !== needsClip)
+            this._clip.clip_to_allocation = needsClip;
     }
 
-    _applyContentLayer(actor, blurEffect, layer, parentW, parentH) {
+    _applyContentLayer(actor, layer, clipShape) {
         if (!actor)
             return;
         const opacity = clamp(layer.opacity, 0, 1);
         actor.visible = opacity > 0.002 && actor.content !== null;
-        if (!actor.visible) {
-            blurEffect.setBlur(layer.width, layer.height, 0);
+        if (!actor.visible)
             return;
-        }
-        this._centerActor(actor, layer.width, layer.height, parentW, parentH);
+        this._centerActor(actor, layer.width, layer.height, clipShape.clipWidth, clipShape.clipHeight);
         actor.rotation_angle_z = layer.rotationZ;
         actor.set_scale(layer.scaleX, layer.scaleY);
         actor.opacity = Math.round(opacity * 255);
-        blurEffect.setBlur(layer.width, layer.height, layer.blurRadius ?? 0);
+        actor.content.setShape({
+            ...clipShape,
+            layerWidth: layer.width,
+            layerHeight: layer.height,
+            scaleX: layer.scaleX,
+            scaleY: layer.scaleY,
+            rotationZ: layer.rotationZ,
+            blurMix: layerBlurMix(layer.blurRadius ?? 0, this._layerBlurRadius),
+        });
     }
 
     _centerActor(actor, width, height, parentW, parentH) {
@@ -359,12 +321,9 @@ export class ClutterRenderer {
         this._backdropFrame = null;
         this._shadow = null;
         this._clip = null;
-        this._clipEffect = null;
         this._oldActor = null;
-        this._oldBlur = null;
         this._newActor = null;
-        this._newBlur = null;
-        this._warmupProxies = [];
+        this._layerBlurRadius = 0;
         overlay?.destroy();
     }
 }
