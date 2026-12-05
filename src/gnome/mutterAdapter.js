@@ -170,8 +170,12 @@ export class MutterPlatformAdapter {
      *   1. Always wait for the rebuilt output's first `after-paint` (crosses KMS stall).
      *   2. If resizing windows are tracked and `timeoutMs > 0`, wait until all of
      *      them emit `size-changed` (or `unmanaged`) plus one paint, capped by `timeoutMs`.
-     *   3. Always invoke `onReady()` via high-priority GLib idle (never re-entrantly
-     *      inside Clutter's `after-paint` cycle, so `paint_to_content` stays safe).
+     *   3. Invoke `onReady()` from a low-priority GLib idle (never re-entrantly
+     *      inside Clutter's `after-paint` cycle, so `paint_to_content` stays safe),
+     *      i.e. only after pending default/idle-priority work has run: other
+     *      extensions' monitors-changed rebuilds queue St restyles as idles, and
+     *      draining them here puts them before the new-frame capture instead of
+     *      inside the animation.
      */
     waitUntilSettled({connector, trackedWindows, timeoutMs, onReady}) {
         let finished = false;
@@ -181,6 +185,7 @@ export class MutterPlatformAdapter {
         let timeoutId = 0;
         let hardCapId = 0;
         let idleId = 0;
+        let drainCapId = 0;
         const pendingWindows = new Set(trackedWindows);
         const windowSignals = [];
 
@@ -201,6 +206,10 @@ export class MutterPlatformAdapter {
                 GLib.source_remove(idleId);
                 idleId = 0;
             }
+            if (drainCapId) {
+                GLib.source_remove(drainCapId);
+                drainCapId = 0;
+            }
             for (const {win, id} of windowSignals) {
                 try {
                     win.disconnect(id);
@@ -217,10 +226,19 @@ export class MutterPlatformAdapter {
                 return;
             finished = true;
             cleanup();
-            idleId = GLib.idle_add(GLib.PRIORITY_HIGH, () => {
-                idleId = 0;
+            const handOver = () => {
+                cleanup();
                 onReady();
                 return GLib.SOURCE_REMOVE;
+            };
+            idleId = GLib.idle_add(GLib.PRIORITY_LOW, () => {
+                idleId = 0;
+                return handOver();
+            });
+            // Safety net in case a busy idle source starves the low-priority drain.
+            drainCapId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 250, () => {
+                drainCapId = 0;
+                return handOver();
             });
         };
 
