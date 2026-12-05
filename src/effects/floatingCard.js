@@ -1,15 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 codgician
 
-import {EASINGS, asymBell, clamp, lerp, smoothstep} from '../lib/motion.js';
+import {EASINGS, asymBell, clamp, lerp} from '../lib/motion.js';
 import {computeCoverScale} from '../lib/geometry.js';
+import {aospFadeIn} from './androidCoRotate.js';
+
+// A little longer than AOSP's 283/383 ms so the card lift reads as a lift.
+const TURN_90_MS = 300;
+const TURN_180_MS = 400;
 
 /**
  * Scheme A: GNOME Floating Morph Card.
  *
  * Lifts the desktop slightly off the glass into a rounded, aspect-morphing card
  * over a blurred dimmed backdrop, co-rotating old and new frames in lockstep
- * with zero font stretching and zero mid-crossfade luminance dip.
+ * with AOSP's rotation curve and fade timing, zero font stretching, and zero
+ * mid-crossfade luminance dip.
  */
 export const FloatingCardEffect = {
     id: 'floating-card',
@@ -17,18 +23,17 @@ export const FloatingCardEffect = {
     requirements: Object.freeze({
         newFrame: true,
         waitForWindows: true,
-        defaultBackdrop: 'blurred-frame',
     }),
 
     getDurationMs(ctx, config) {
-        const base = ctx.isHalfTurn ? 440 : 360;
+        const base = ctx.isHalfTurn ? TURN_180_MS : TURN_90_MS;
         return Math.round(base * clamp(config.durationScale ?? 1.0, 0.4, 3.0));
     },
 
     evaluateFrame(t, ctx, config) {
         const u = clamp(t, 0, 1);
         // Rotation and aspect morph share one curve so the card's shape tracks its angle.
-        const pTurn = EASINGS.spin(u);
+        const pTurn = EASINGS.screenRotation(u);
         const dip = asymBell(u, 0.36);
 
         const unit = ctx.unitScale ?? 1;
@@ -42,10 +47,10 @@ export const FloatingCardEffect = {
         const oldCover = computeCoverScale(clipWidth, clipHeight, ctx.oldWidth, ctx.oldHeight);
         const newCover = computeCoverScale(clipWidth, clipHeight, ctx.newWidth, ctx.newHeight);
 
-        // Keep bottom layer opaque while top layer fades 0 -> 1 so the backdrop
-        // never bleeds through mid-crossfade (zero luminance dip).
-        const newOpacity = smoothstep(0.14, 0.56, u);
-        const oldOpacity = 1 - smoothstep(0.56, 0.72, u);
+        // Keep the bottom layer opaque while the top layer fades 0 -> 1 so the
+        // backdrop never bleeds through mid-crossfade (zero luminance dip).
+        const newOpacity = aospFadeIn(u, ctx);
+        const oldOpacity = newOpacity < 1 ? 1 : 0;
 
         return {
             backdrop: {

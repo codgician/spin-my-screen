@@ -119,7 +119,7 @@
       <section class="panel" id="tunables-panel">
         <h2>Effect Tuning</h2>
         <div class="slider-row" data-tunable="cardDipScale">
-          <div class="slider-head"><span>Card Mid-Turn Scale</span><span class="mono" id="val-cardDipScale">0.86</span></div>
+          <div class="slider-head"><span>Card Size at Mid-Turn</span><span class="mono" id="val-cardDipScale">0.86</span></div>
           <input id="inp-cardDipScale" type="range" min="0.70" max="1.00" step="0.01" value="0.86" />
         </div>
         <div class="slider-row" data-tunable="cardCornerRadius">
@@ -127,11 +127,11 @@
           <input id="inp-cardCornerRadius" type="range" min="0" max="64" step="1" value="28" />
         </div>
         <div class="slider-row" data-tunable="shortArcDegrees">
-          <div class="slider-head"><span>Short-Arc Sweep</span><span class="mono" id="val-shortArcDegrees">22°</span></div>
-          <input id="inp-shortArcDegrees" type="range" min="8" max="45" step="1" value="22" />
+          <div class="slider-head"><span>Sweep Angle</span><span class="mono" id="val-shortArcDegrees">20°</span></div>
+          <input id="inp-shortArcDegrees" type="range" min="8" max="45" step="1" value="20" />
         </div>
         <div class="slider-row" data-tunable="motionBlurRadius">
-          <div class="slider-head"><span>Soft Blur Strength</span><span class="mono" id="val-motionBlurRadius">5.0 px</span></div>
+          <div class="slider-head"><span>Blur Strength</span><span class="mono" id="val-motionBlurRadius">5.0 px</span></div>
           <input id="inp-motionBlurRadius" type="range" min="0" max="16" step="0.5" value="5" />
         </div>
       </section>
@@ -146,11 +146,11 @@
           <label for="sel-backdrop">Backdrop</label>
           <select id="sel-backdrop"></select>
         </div>
-        <div class="slider-row">
+        <div class="slider-row" data-blurred-backdrop>
           <div class="slider-head"><span>Backdrop Blur</span><span class="mono" id="val-backdropBlurRadius">48 px</span></div>
           <input id="inp-backdropBlurRadius" type="range" min="0" max="120" step="4" value="48" />
         </div>
-        <div class="slider-row">
+        <div class="slider-row" data-blurred-backdrop>
           <div class="slider-head"><span>Backdrop Brightness</span><span class="mono" id="val-backdropBrightness">0.42</span></div>
           <input id="inp-backdropBrightness" type="range" min="0.10" max="1.00" step="0.02" value="0.42" />
         </div>

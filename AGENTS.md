@@ -20,11 +20,11 @@ Without `nix develop` (when `make` is not on `PATH`), run `gjs -m tests/run.js`,
 ## Layout
 
 - `src/lib/` — Pure JS math & choreography with **zero GI/GNOME imports**: `motion.js` (easings, clamps, bells, `advanceAnimationTime` stall-capped animation clock: the controller owns animation time and the adapter only delivers real frame deltas, so a compositor stall longer than `MAX_FRAME_STEP_MS` pauses the animation instead of skipping it), `geometry.js` (transform deltas, cover scale, `REFERENCE_SHORT_EDGE = 1000` / `unitScale`), `previewChoreography.js` (virtual-tablet preview timeline), `renderNeeds.js` (`computeRenderNeeds` per-rotation peak layer blur radius, `layerBlurMix` sharp/pre-blurred crossfade weight shared by all renderers, `ROUNDED_CLIP_MIN_RADIUS` / `SOFT_BLUR_MIN_RADIUS` thresholds).
-- `src/effects/` — Pure JS effect descriptors & single config catalog: `catalog.js` (`EXTENSION_UUID`, `SETTINGS_SCHEMA`, `BACKDROP_STYLES`, `DEFAULT_CONFIG`, `SETTINGS_SCHEMA_MAP`, `readSettingsConfig`, `EFFECT_CATALOG`, `resolveBackdropStyle`), `index.js` (registry), and one file per effect (`floatingCard.js`, `shortArc.js`, `androidCoRotate.js`, `opticalRefocus.js`).
+- `src/effects/` — Pure JS effect descriptors & single config catalog: `catalog.js` (`EXTENSION_UUID`, `SETTINGS_SCHEMA`, `BACKDROP_STYLES`, `DEFAULT_CONFIG`, `SETTINGS_SCHEMA_MAP`, `readSettingsConfig`, `EFFECT_CATALOG`, `resolveBackdropStyle`, `isBlurredBackdrop`, `animatesTurn`), `index.js` (registry), and one file per effect (`floatingCard.js`, `shortArc.js`, `androidCoRotate.js` (AOSP timing; `aospFadeIn` shared with `floatingCard.js`), `opticalRefocus.js`).
 - `src/core/controller.js` — Pure JS platform-agnostic FSM (`IDLE -> PENDING -> SETTLING -> PLAYING -> IDLE`) with monotonic `runId` gating and seamless mid-flight interruption.
 - `src/gnome/` — GNOME Shell 51 / Mutter 51 runtime layer (only files allowed to import `Clutter`, `Cogl`, `Meta`, `Mtk`, `Shell`, `St`, `Main`, `Background`): `mutterAdapter.js` (orientation hooks, `monitors-changing`, Wayland settle barrier, warm-up timeline, session-mode guards), `renderer.js` (Clutter actor scene graph), `shaders.js` (`LayerContent` single-pass layer pipeline, `blurTexture` one-time GPU pre-blur, `primeLayerShaders`), `settings.js` (GSettings adapter).
 - `src/extension.js` — Thin entry point wiring `ClutterRenderer`, `MutterPlatformAdapter`, `SettingsStore`, and `RotationController`.
-- `src/prefs.js`, `src/prefs/previewWidget.js` — GTK4/Adwaita preferences window (runs in a separate process from GNOME Shell) with embedded Cairo virtual-tablet preview synced to GTK4 VSync.
+- `src/prefs.js`, `src/prefs/previewWidget.js` — GTK4/Adwaita preferences window (runs in a separate process from GNOME Shell): an embedded Cairo virtual-tablet preview synced to GTK4 VSync stays pinned above independently scrolling options; rows appear only when the active preset or resolved backdrop uses them (`updateVisibility`), spin rows take their bounds from the schema range, and a reset row restores every `SETTINGS_SCHEMA_MAP` key (undoable from its toast).
 - `preview/` — Zero-bundler browser sandbox importing `../src/effects/*` and `../src/lib/*` directly.
 - `schemas/` — GSettings XML (`org.gnome.shell.extensions.spin-my-screen.gschema.xml`), compiled strictly at build time.
 - `tests/` — Headless test suite running identically in `gjs -m` and `node`.
@@ -38,6 +38,7 @@ Without `nix develop` (when `make` is not on `PATH`), run `gjs -m tests/run.js`,
    - At `t = 0`, the rendered pose matches the physical pre-rotation screen 1:1 (counter-rotated by `ctx.angle`, opaque, unclipped, unblurred); at `t = 1`, it matches the post-rotation screen 1:1 (`rotationZ = 0`, full viewport, opaque).
    - Never non-uniformly stretch desktop content across aspect flips; use uniform `computeCoverScale`.
    - Keep the lower layer opaque until the upper layer covers it so crossfades never dip in luminance.
+   - Effects modeled on a platform keep its published timing and curves, cited in the effect file: `android-corotate` uses AOSP's `config_screen_rotation_*` durations, `screen_rotation` / `screen_rotation_alpha_in` interpolators; `short-arc` uses ChromeOS `ScreenRotationAnimator`'s 250 ms, 20°, `FAST_OUT_LINEAR_IN`. Deviate only where a principle here requires it (e.g. the old frame stays opaque instead of AOSP's early fade-out).
    - Scale all pixel-valued visual parameters (corner radius, blur radii) by `ctx.unitScale = shortEdge / REFERENCE_SHORT_EDGE` so a 4K display, devkit window, and mini preview card share identical proportions.
    - Never fake a 90° full-screen preview by cropping an unrotated live desktop; previews belong in virtual-tablet mockups (`EmbeddedPreviewCard`, `preview/`) that genuinely reflow landscape and portrait layouts.
 3. **GPU-first, zero per-frame blur or setup stall.**
@@ -74,7 +75,7 @@ Without `nix develop` (when `make` is not on `PATH`), run `gjs -m tests/run.js`,
 **Add an animation effect**:
 1. Add the pure effect module in `src/effects/<name>.js` implementing `{id, requirements, getDurationMs, evaluateFrame}`.
 2. Register metadata (`id`, `name`, `summary`, `defaultBackdrop`, `tunables`) in `EFFECT_CATALOG` in `src/effects/catalog.js` and add the class to `EFFECTS` in `src/effects/index.js`.
-3. If it introduces new tunables, follow "Add a setting" below and wire visibility via `updateTunableVisibility` in `src/prefs.js` and `preview/app.js`.
+3. If it introduces new tunables, follow "Add a setting" below and wire visibility via `updateVisibility` in `src/prefs.js` and `updatePresetUI` in `preview/app.js`.
 4. Run `make test` (`tests/effects.test.js` automatically checks boundary continuity, finiteness, proportional scaling, and that `computeRenderNeeds` sampling finds the true peak layer blur for every registered effect) and `make smoke`.
 
 **Add a setting or tunable**:

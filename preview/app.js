@@ -5,15 +5,13 @@ import {
     BACKDROP_STYLES,
     DEFAULT_CONFIG,
     EFFECT_CATALOG,
+    isBlurredBackdrop,
     resolveBackdropStyle,
 } from '../src/effects/catalog.js';
 import {getEffect, getEffectMeta} from '../src/effects/index.js';
 import {computeCoverScale, createTurnContext} from '../src/lib/geometry.js';
 import {computeRenderNeeds, layerBlurMix} from '../src/lib/renderNeeds.js';
-import {
-    createEmbeddedPreviewTimings,
-    evaluatePreviewStage,
-} from '../src/lib/previewChoreography.js';
+import {createPreviewTimings, evaluatePreviewStage} from '../src/lib/previewChoreography.js';
 
 // Spin My Screen blur radii (Shell.BlurEffect, layer pre-blur) span ~2*sigma of CSS blur().
 const CSS_BLUR_SIGMA_RATIO = 0.5;
@@ -258,7 +256,7 @@ function drawMockWindow(g, x, y, w, h, dark, title, kind) {
             ['#62a0ea', 'export const FloatingCardEffect = {'],
             ['#8ff0a4', '  id: "floating-card",'],
             ['#9aa3b2', '  evaluateFrame(t, ctx, config) {'],
-            ['#f9f06b', '    const pTurn = EASINGS.spin(t);'],
+            ['#f9f06b', '    const pTurn = EASINGS.screenRotation(t);'],
             ['#f9f06b', '    const dip  = asymBell(t, 0.36);'],
             ['#99c1f1', '    const scale = 1 - (1 - dipScale) * dip;'],
             ['#dc8add', '    return { backdrop, clip, oldLayer, newLayer };'],
@@ -379,9 +377,9 @@ function renderAtProgress(t) {
     let phaseLabel = '';
 
     if (state.viewMode === 'physical') {
-        const timings = createEmbeddedPreviewTimings(effectDurationMs, state.angle);
+        const timings = createPreviewTimings(effectDurationMs, state.angle);
         const elapsedMs = t * timings.totalMs;
-        const stage = evaluatePreviewStage(elapsedMs, timings, state.angle, 1.0);
+        const stage = evaluatePreviewStage(elapsedMs, timings, state.angle);
         chassisRot = stage.bezelRotZ;
         effectProgress = stage.effectProgress;
         lblDuration.textContent = `${timings.totalMs} ms`;
@@ -495,7 +493,7 @@ function play() {
         const effect = getEffect(state.config.effect);
         const effectDurationMs = effect.getDurationMs(ctx, state.config);
         const baseDurationMs = state.viewMode === 'physical'
-            ? createEmbeddedPreviewTimings(effectDurationMs, state.angle).totalMs
+            ? createPreviewTimings(effectDurationMs, state.angle).totalMs
             : effectDurationMs;
         const durationMs = baseDurationMs / state.slowMo;
         const elapsed = now - state.startTime;
@@ -547,7 +545,7 @@ function buildControls() {
     backdropSelect.value = state.config.backdropStyle;
     backdropSelect.addEventListener('change', () => {
         state.config.backdropStyle = backdropSelect.value;
-        renderAtProgress(state.progress);
+        updatePresetUI();
     });
 
     // Segmented controls
@@ -668,9 +666,13 @@ function updatePresetUI() {
     for (const btn of presetListEl.querySelectorAll('button'))
         btn.classList.toggle('active', btn.dataset.effectId === meta.id);
 
+    // Show only the controls the preset and its resolved backdrop use.
     const active = new Set(meta.tunables ?? []);
     for (const row of document.querySelectorAll('[data-tunable]'))
         row.classList.toggle('hidden', !active.has(row.dataset.tunable));
+    const blurred = isBlurredBackdrop(resolveBackdropStyle(meta, state.config));
+    for (const row of document.querySelectorAll('[data-blurred-backdrop]'))
+        row.classList.toggle('hidden', !blurred);
 
     renderAtProgress(state.progress);
 }

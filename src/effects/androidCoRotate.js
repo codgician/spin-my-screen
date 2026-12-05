@@ -1,13 +1,44 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 codgician
 
-import {EASINGS, asymBell, clamp, lerp, smoothstep} from '../lib/motion.js';
+import {EASINGS, asymBell, clamp, lerp, subRange} from '../lib/motion.js';
 import {computeCoverScale} from '../lib/geometry.js';
+
+/**
+ * AOSP screen rotation choreography (frameworks/base core/res/res, main):
+ * `config_screen_rotation_total_90/180` turn the old and new frames together
+ * with `@interpolator/screen_rotation`, while the new frame fades in after
+ * `config_screen_rotation_fade_in_delay` over `config_screen_rotation_fade_in`
+ * with `@interpolator/screen_rotation_alpha_in`. AOSP also fades the old frame
+ * out over its first 116 ms; full-angle effects keep it opaque under the
+ * fading new frame instead, so the turn never dips toward the backdrop.
+ */
+const AOSP_ROTATION = Object.freeze({
+    total90Ms: 283,
+    total180Ms: 383,
+    fadeInDelayMs: 83,
+    fadeInMs: 200,
+});
+
+function aospTotalMs(ctx) {
+    return ctx.isHalfTurn ? AOSP_ROTATION.total180Ms : AOSP_ROTATION.total90Ms;
+}
+
+/**
+ * Opacity of the incoming frame at progress `u` of a turn, keeping AOSP's
+ * fade-in timing relative to AOSP's own duration for that turn.
+ */
+export function aospFadeIn(u, ctx) {
+    const totalMs = aospTotalMs(ctx);
+    const start = AOSP_ROTATION.fadeInDelayMs / totalMs;
+    const end = (AOSP_ROTATION.fadeInDelayMs + AOSP_ROTATION.fadeInMs) / totalMs;
+    return EASINGS.screenRotationFadeIn(subRange(u, start, end));
+}
 
 /**
  * Scheme C: Android Co-Rotate & Soften.
  *
- * Full-angle synchronized rotation modeled after AOSP's ScreenRotationAnimation,
+ * AOSP's full-angle synchronized rotation with its exact timing and curves,
  * enhanced with uniform cover scaling (no stretched fonts), a gentle zoom-through
  * surge to tame corner voids, and a velocity-coupled soft blur at peak spin.
  */
@@ -17,18 +48,16 @@ export const AndroidCoRotateEffect = {
     requirements: Object.freeze({
         newFrame: true,
         waitForWindows: true,
-        defaultBackdrop: 'blurred-frame',
     }),
 
     getDurationMs(ctx, config) {
-        const base = ctx.isHalfTurn ? 430 : 350;
-        return Math.round(base * clamp(config.durationScale ?? 1.0, 0.4, 3.0));
+        return Math.round(aospTotalMs(ctx) * clamp(config.durationScale ?? 1.0, 0.4, 3.0));
     },
 
     evaluateFrame(t, ctx, config) {
         const u = clamp(t, 0, 1);
         // Rotation and aspect morph share one curve so the frame's shape tracks its angle.
-        const pTurn = EASINGS.spin(u);
+        const pTurn = EASINGS.screenRotation(u);
         const surge = asymBell(u, 0.38);
 
         const clipWidth = lerp(ctx.oldWidth, ctx.newWidth, pTurn);
@@ -38,8 +67,8 @@ export const AndroidCoRotateEffect = {
         const oldCover = computeCoverScale(clipWidth, clipHeight, ctx.oldWidth, ctx.oldHeight);
         const newCover = computeCoverScale(clipWidth, clipHeight, ctx.newWidth, ctx.newHeight);
 
-        const newOpacity = smoothstep(0.12, 0.56, u);
-        const oldOpacity = 1 - smoothstep(0.56, 0.74, u);
+        const newOpacity = aospFadeIn(u, ctx);
+        const oldOpacity = newOpacity < 1 ? 1 : 0;
 
         const unit = ctx.unitScale ?? 1;
         const maxBlur = clamp(config.motionBlurRadius ?? 5.0, 0, 16) * unit;

@@ -6,7 +6,7 @@ Smooth, customizable screen rotation animations for GNOME Shell (Wayland).
 
 - **4 Built-in Animation Presets**
   - **Floating Card**: Lifts the desktop into a rounded, aspect-morphing card over a static blurred backdrop.
-  - **Short-Arc Relay**: ChromeOS-inspired ~22° directional handoff with zero stretching and crisp pacing.
+  - **Short-Arc Relay**: ChromeOS rotator timing: a 20° directional handoff in 250 ms with zero stretching.
   - **Co-Rotate & Soften**: Android-style full-angle synchronized rotation with velocity soft blur.
   - **Optical Refocus**: Calm blur-pulse depth refocus with a subtle directional tilt.
 - **Backdrop Styles**: Blurred screen, blurred wallpaper, dimmed charcoal, or pure black behind the rotating card; blurred backdrops are computed once per rotation and stay static during the spin.

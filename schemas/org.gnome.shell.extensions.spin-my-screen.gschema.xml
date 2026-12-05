@@ -62,7 +62,7 @@
     </key>
 
     <key name="short-arc-degrees" type="i">
-      <default>22</default>
+      <default>20</default>
       <range min="8" max="45"/>
       <summary>Short-arc sweep angle</summary>
       <description>Angular sweep in degrees for the ChromeOS-style short-arc relay animation.</description>

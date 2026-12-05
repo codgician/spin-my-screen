@@ -100,22 +100,6 @@ export function cubicBezier(x1, y1, x2, y2) {
 }
 
 /**
- * Normalized critically damped spring curve mapping t ∈ [0, 1] → [0, 1].
- * Starts briskly and settles without overshoot.
- */
-export function criticallyDampedSpring(omega = 9.0) {
-    const endRaw = 1 - (1 + omega) * Math.exp(-omega);
-    return t => {
-        if (t <= 0)
-            return 0;
-        if (t >= 1)
-            return 1;
-        const raw = 1 - (1 + omega * t) * Math.exp(-omega * t);
-        return raw / endRaw;
-    };
-}
-
-/**
  * Longest stretch of animation time (ms) one frame may advance. Frames at any
  * refresh rate above 20 Hz stay below it, so normal playback follows real
  * time; a compositor stall (the first KMS commit after a rotation, another
@@ -133,16 +117,13 @@ export function advanceAnimationTime(elapsedMs, frameDeltaMs) {
 }
 
 export const EASINGS = {
-    // Brisk responsive start with silky long settle (iPadOS / Fluent feel).
-    smoothDecel: cubicBezier(0.2, 0.9, 0.25, 1.0),
-    // Full-angle spins: moves on the first frame, then decelerates with peak
-    // angular velocity capped near 2x the average (~8 deg/frame for 90 deg in
-    // 360 ms at 60 Hz) so large turns never jump visibly between frames.
-    spin: cubicBezier(0.2, 0.3, 0.4, 1.0),
-    // Gentle ease-in push for short-arc exit handoff.
-    exitPush: cubicBezier(0.4, 0.0, 1.0, 1.0),
-    // Ultra-silky arrival for short-arc & optical refocus enter phase.
+    // AOSP `@interpolator/screen_rotation` (also Material 3 emphasized): full
+    // turns cover half the angle in the first fifth of the duration, then settle.
+    screenRotation: cubicBezier(0.2, 0.0, 0.0, 1.0),
+    // AOSP `@interpolator/screen_rotation_alpha_in`: incoming frame fade-in.
+    screenRotationFadeIn: cubicBezier(0.15, 0.45, 0.33, 1.0),
+    // Chromium `gfx::Tween::FAST_OUT_LINEAR_IN`, the ChromeOS rotator tween.
+    fastOutLinearIn: cubicBezier(0.4, 0.0, 1.0, 1.0),
+    // Ultra-silky arrival for the optical refocus enter phase.
     enterSettle: cubicBezier(0.14, 0.95, 0.25, 1.0),
-    // Critically damped spring curve.
-    spring: criticallyDampedSpring(8.5),
 };

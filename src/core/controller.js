@@ -2,7 +2,7 @@
 // Copyright (c) 2026 codgician
 
 import {createTurnContext, dimensionsMatchRotation} from '../lib/geometry.js';
-import {DEFAULT_CONFIG, resolveBackdropStyle} from '../effects/catalog.js';
+import {DEFAULT_CONFIG, animatesTurn, resolveBackdropStyle} from '../effects/catalog.js';
 import {getEffect, getEffectMeta} from '../effects/index.js';
 import {computeRenderNeeds} from '../lib/renderNeeds.js';
 import {advanceAnimationTime} from '../lib/motion.js';
@@ -64,7 +64,7 @@ export class RotationController {
         const config = {...DEFAULT_CONFIG, ...this._getConfig()};
         if (angle === 0)
             return false;
-        if (Math.abs(angle) === 180 && !config.animateHalfTurn) {
+        if (!animatesTurn(angle, config)) {
             this.abort();
             return false;
         }
@@ -249,7 +249,7 @@ export class RotationController {
                 const angle = this._platform.computeTransformDelta?.(snap.connector, snap.oldTransform) ?? 0;
                 if (angle === 0)
                     continue;
-                if (Math.abs(angle) === 180 && !config.animateHalfTurn)
+                if (!animatesTurn(angle, config))
                     continue;
                 if (!dimensionsMatchRotation(snap.oldWidth, snap.oldHeight, monitor.width, monitor.height, angle))
                     continue;

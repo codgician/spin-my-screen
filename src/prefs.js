@@ -7,243 +7,209 @@ import Gtk from 'gi://Gtk';
 
 import {ExtensionPreferences} from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
 
-import {BACKDROP_STYLES, EFFECT_CATALOG} from './effects/catalog.js';
+import {
+    BACKDROP_STYLES,
+    EFFECT_CATALOG,
+    SETTINGS_SCHEMA_MAP,
+    isBlurredBackdrop,
+    readSettingsConfig,
+    resolveBackdropStyle,
+} from './effects/catalog.js';
+import {getEffectMeta} from './effects/index.js';
 import {EmbeddedPreviewCard} from './prefs/previewWidget.js';
+
+/** Spin row bound to a numeric key and bounded by the key's schema range. */
+function spinRow(settings, key, {title, subtitle, step, digits = 0}) {
+    const [, [lower, upper]] = settings.settings_schema.get_key(key).get_range().recursiveUnpack();
+    const row = new Adw.SpinRow({
+        title,
+        subtitle,
+        digits,
+        adjustment: new Gtk.Adjustment({lower, upper, step_increment: step, page_increment: step * 5}),
+    });
+    settings.bind(key, row, 'value', Gio.SettingsBindFlags.DEFAULT);
+    return row;
+}
+
+/** Combo row choosing one `{id, label}` option for a string key. */
+function comboRow(settings, key, options, title) {
+    const row = new Adw.ComboRow({
+        title,
+        model: Gtk.StringList.new(options.map(option => option.label)),
+    });
+    const sync = () => {
+        row.selected = Math.max(0, options.findIndex(option => option.id === settings.get_string(key)));
+    };
+    sync();
+    settings.connect(`changed::${key}`, sync);
+    row.connect('notify::selected', () => {
+        const id = options[row.selected]?.id;
+        if (id && settings.get_string(key) !== id)
+            settings.set_string(key, id);
+    });
+    return row;
+}
 
 export default class SpinMyScreenPreferences extends ExtensionPreferences {
     fillPreferencesWindow(window) {
         const settings = this.getSettings();
-        window.set_default_size(580, 760);
+        window.set_default_size(580, 820);
+
+        // 1. Animation: the preset, its length, and the tunables it uses.
+        const animationGroup = new Adw.PreferencesGroup({title: 'Animation'});
+        const effectRow = comboRow(settings, 'effect',
+            EFFECT_CATALOG.map(({id, name}) => ({id, label: name})), 'Preset');
+        animationGroup.add(effectRow);
+        animationGroup.add(spinRow(settings, 'duration-scale', {
+            title: 'Duration Multiplier',
+            subtitle: 'Scales the preset’s length; below 1.00 is faster.',
+            step: 0.05,
+            digits: 2,
+        }));
+        const tunableRows = new Map([
+            ['cardDipScale', spinRow(settings, 'card-dip-scale', {
+                title: 'Card Size at Mid-Turn',
+                subtitle: 'How small the card gets while it turns; 1.00 keeps it full size.',
+                step: 0.02,
+                digits: 2,
+            })],
+            ['cardCornerRadius', spinRow(settings, 'card-corner-radius', {
+                title: 'Card Corner Radius',
+                subtitle: 'Peak corner rounding, in logical pixels.',
+                step: 2,
+            })],
+            ['shortArcDegrees', spinRow(settings, 'short-arc-degrees', {
+                title: 'Sweep Angle',
+                subtitle: 'Degrees each screen swings; ChromeOS uses 20.',
+                step: 1,
+            })],
+            ['motionBlurRadius', spinRow(settings, 'motion-blur-radius', {
+                title: 'Blur Strength',
+                subtitle: 'Peak blur of the turning screen; 0 keeps it sharp.',
+                step: 0.5,
+                digits: 1,
+            })],
+        ]);
+        for (const row of tunableRows.values())
+            animationGroup.add(row);
+
+        // 2. Backdrop: blur and brightness only apply to blurred styles.
+        const backdropGroup = new Adw.PreferencesGroup({
+            title: 'Backdrop',
+            description: 'Shown around the screen while it turns.',
+        });
+        const backdropRow = comboRow(settings, 'backdrop-style', BACKDROP_STYLES, 'Style');
+        const blurRows = [
+            spinRow(settings, 'backdrop-blur-radius', {
+                title: 'Blur Radius',
+                subtitle: 'In logical pixels.',
+                step: 4,
+            }),
+            spinRow(settings, 'backdrop-brightness', {
+                title: 'Brightness',
+                subtitle: '1.00 keeps the backdrop at full brightness.',
+                step: 0.05,
+                digits: 2,
+            }),
+        ];
+        for (const row of [backdropRow, ...blurRows])
+            backdropGroup.add(row);
+
+        // 3. Behavior: when and how soon an animation plays.
+        const behaviorGroup = new Adw.PreferencesGroup({title: 'Behavior'});
+        const halfTurnRow = new Adw.SwitchRow({
+            title: 'Animate 180° Flips',
+            subtitle: 'When off, upside-down flips switch instantly.',
+        });
+        settings.bind('animate-half-turn', halfTurnRow, 'active', Gio.SettingsBindFlags.DEFAULT);
+        behaviorGroup.add(halfTurnRow);
+        behaviorGroup.add(spinRow(settings, 'settle-timeout-ms', {
+            title: 'Window Resize Wait (ms)',
+            subtitle: 'Longest hold on the old screen while apps redraw at the new size; 0 starts at once.',
+            step: 10,
+        }));
+
+        // Show only the rows the active preset and resolved backdrop use.
+        const updateVisibility = () => {
+            const config = readSettingsConfig(settings);
+            const meta = getEffectMeta(config.effect);
+            animationGroup.description = meta.summary;
+            for (const [prop, row] of tunableRows)
+                row.visible = meta.tunables.includes(prop);
+
+            const backdropStyle = resolveBackdropStyle(meta, config);
+            const label = BACKDROP_STYLES.find(({id}) => id === backdropStyle).label;
+            backdropRow.subtitle = config.backdropStyle === 'auto' ? `Currently ${label}` : '';
+            for (const row of blurRows)
+                row.visible = isBlurredBackdrop(backdropStyle);
+        };
+        settings.connect('changed::effect', updateVisibility);
+        settings.connect('changed::backdrop-style', updateVisibility);
+        updateVisibility();
+
+        // 4. One-click reset of every setting, undoable from the toast.
+        const resetGroup = new Adw.PreferencesGroup();
+        const resetRow = new Adw.ButtonRow({
+            title: 'Reset to Defaults',
+            start_icon_name: 'edit-undo-symbolic',
+        });
+        resetRow.add_css_class('destructive-action');
+        const keys = SETTINGS_SCHEMA_MAP.map(({key}) => key);
+        const syncResetRow = () => {
+            resetRow.sensitive = keys.some(key => settings.get_user_value(key) !== null);
+        };
+        resetRow.connect('activated', () => {
+            const previous = keys.map(key => [key, settings.get_user_value(key)]);
+            for (const key of keys)
+                settings.reset(key);
+            const toast = new Adw.Toast({
+                title: 'All settings restored to defaults',
+                button_label: 'Undo',
+            });
+            toast.connect('button-clicked', () => {
+                for (const [key, value] of previous) {
+                    if (value !== null)
+                        settings.set_value(key, value);
+                }
+            });
+            window.add_toast(toast);
+        });
+        settings.connect('changed', syncResetRow);
+        syncResetRow();
+        resetGroup.add(resetRow);
+
+        // The preview stays pinned above the options, which scroll on their
+        // own; the insets leave room for the cards' shadows inside the scroller.
+        const options = new Gtk.Box({
+            orientation: Gtk.Orientation.VERTICAL,
+            spacing: 24,
+            margin_start: 6,
+            margin_end: 6,
+            margin_top: 6,
+            margin_bottom: 12,
+        });
+        for (const group of [animationGroup, backdropGroup, behaviorGroup, resetGroup])
+            options.append(group);
+
+        const preview = new EmbeddedPreviewCard(settings);
+        preview.widget.margin_start = 6;
+        preview.widget.margin_end = 6;
+
+        const layout = new Adw.PreferencesGroup();
+        layout.add(preview.widget);
+        layout.add(new Gtk.ScrolledWindow({
+            margin_top: 12,
+            child: options,
+            vexpand: true,
+            hscrollbar_policy: Gtk.PolicyType.NEVER,
+            min_content_height: 160,
+        }));
 
         const page = new Adw.PreferencesPage({
             title: 'Animation',
             icon_name: 'object-rotate-right-symbolic',
         });
-
-        // 0. Embedded GNOME Settings-style animated preview card
-        const previewGroup = new Adw.PreferencesGroup();
-        const previewCard = new EmbeddedPreviewCard(settings);
-        previewGroup.add(previewCard.widget);
-        page.add(previewGroup);
-
-        // 1. Style selector group
-        const styleGroup = new Adw.PreferencesGroup({
-            title: 'Rotation Style',
-            description: 'Choose how the screen transitions when orientation changes.',
-        });
-
-        const effectModel = new Gtk.StringList();
-        for (const item of EFFECT_CATALOG)
-            effectModel.append(item.name);
-
-        const effectRow = new Adw.ComboRow({
-            title: 'Animation Preset',
-            model: effectModel,
-        });
-
-        const syncEffectSelection = () => {
-            const currentId = settings.get_string('effect');
-            const idx = EFFECT_CATALOG.findIndex(item => item.id === currentId);
-            const selected = idx >= 0 ? idx : 0;
-            if (effectRow.selected !== selected)
-                effectRow.selected = selected;
-            effectRow.subtitle = EFFECT_CATALOG[selected].summary;
-        };
-        syncEffectSelection();
-
-        effectRow.connect('notify::selected', () => {
-            const chosen = EFFECT_CATALOG[effectRow.selected];
-            if (!chosen)
-                return;
-            effectRow.subtitle = chosen.summary;
-            if (settings.get_string('effect') !== chosen.id)
-                settings.set_string('effect', chosen.id);
-            updateTunableVisibility(chosen);
-        });
-        settings.connect('changed::effect', () => {
-            syncEffectSelection();
-            const chosen = EFFECT_CATALOG[effectRow.selected] ?? EFFECT_CATALOG[0];
-            updateTunableVisibility(chosen);
-        });
-        styleGroup.add(effectRow);
-        page.add(styleGroup);
-
-        // 2. Effect-specific tunables (dynamically filtered by active effect)
-        const effectTuneGroup = new Adw.PreferencesGroup({
-            title: 'Effect Tuning',
-            description: 'Fine-tune parameters specific to the selected preset.',
-        });
-
-        const cardDipRow = new Adw.SpinRow({
-            title: 'Card Mid-Turn Scale',
-            subtitle: 'Minimum scale as the card lifts off the glass.',
-            digits: 2,
-            adjustment: new Gtk.Adjustment({
-                lower: 0.70,
-                upper: 1.0,
-                step_increment: 0.02,
-                page_increment: 0.05,
-            }),
-        });
-        settings.bind('card-dip-scale', cardDipRow, 'value', Gio.SettingsBindFlags.DEFAULT);
-        effectTuneGroup.add(cardDipRow);
-
-        const cardRadiusRow = new Adw.SpinRow({
-            title: 'Card Corner Radius',
-            subtitle: 'Peak rounded corner radius in logical pixels.',
-            adjustment: new Gtk.Adjustment({
-                lower: 0,
-                upper: 64,
-                step_increment: 2,
-                page_increment: 8,
-            }),
-        });
-        settings.bind('card-corner-radius', cardRadiusRow, 'value', Gio.SettingsBindFlags.DEFAULT);
-        effectTuneGroup.add(cardRadiusRow);
-
-        const shortArcRow = new Adw.SpinRow({
-            title: 'Short-Arc Sweep Angle',
-            subtitle: 'Angular sweep in degrees for outgoing and incoming relay layers.',
-            adjustment: new Gtk.Adjustment({
-                lower: 8,
-                upper: 45,
-                step_increment: 2,
-                page_increment: 5,
-            }),
-        });
-        settings.bind('short-arc-degrees', shortArcRow, 'value', Gio.SettingsBindFlags.DEFAULT);
-        effectTuneGroup.add(shortArcRow);
-
-        const motionBlurRow = new Adw.SpinRow({
-            title: 'Soft Blur Strength',
-            subtitle: 'Peak blur radius during high-speed spin or optical refocus.',
-            digits: 1,
-            adjustment: new Gtk.Adjustment({
-                lower: 0.0,
-                upper: 16.0,
-                step_increment: 0.5,
-                page_increment: 2.0,
-            }),
-        });
-        settings.bind('motion-blur-radius', motionBlurRow, 'value', Gio.SettingsBindFlags.DEFAULT);
-        effectTuneGroup.add(motionBlurRow);
-
-        const tunableRows = {
-            cardDipScale: cardDipRow,
-            cardCornerRadius: cardRadiusRow,
-            shortArcDegrees: shortArcRow,
-            motionBlurRadius: motionBlurRow,
-        };
-
-        function updateTunableVisibility(chosen) {
-            const active = new Set(chosen.tunables ?? []);
-            let anyVisible = false;
-            for (const [key, row] of Object.entries(tunableRows)) {
-                const show = active.has(key);
-                row.visible = show;
-                anyVisible = anyVisible || show;
-            }
-            effectTuneGroup.visible = anyVisible;
-        }
-        updateTunableVisibility(EFFECT_CATALOG[effectRow.selected] ?? EFFECT_CATALOG[0]);
-        page.add(effectTuneGroup);
-
-        // 3. Timing & Wayland behavior group
-        const timingGroup = new Adw.PreferencesGroup({
-            title: 'Timing &amp; Behavior',
-        });
-
-        const speedRow = new Adw.SpinRow({
-            title: 'Duration Multiplier',
-            subtitle: '1.0 is default speed; lower is snappier, higher is more relaxed.',
-            digits: 2,
-            adjustment: new Gtk.Adjustment({
-                lower: 0.4,
-                upper: 2.5,
-                step_increment: 0.05,
-                page_increment: 0.2,
-            }),
-        });
-        settings.bind('duration-scale', speedRow, 'value', Gio.SettingsBindFlags.DEFAULT);
-        timingGroup.add(speedRow);
-
-        const settleRow = new Adw.SpinRow({
-            title: 'Window Resize Barrier (ms)',
-            subtitle: 'Hold pre-rotation frame while Wayland apps finish resizing (0 disables).',
-            adjustment: new Gtk.Adjustment({
-                lower: 0,
-                upper: 400,
-                step_increment: 10,
-                page_increment: 50,
-            }),
-        });
-        settings.bind('settle-timeout-ms', settleRow, 'value', Gio.SettingsBindFlags.DEFAULT);
-        timingGroup.add(settleRow);
-
-        const halfTurnRow = new Adw.SwitchRow({
-            title: 'Animate 180° Flips',
-            subtitle: 'Play the transition when flipping the display upside down.',
-        });
-        settings.bind('animate-half-turn', halfTurnRow, 'active', Gio.SettingsBindFlags.DEFAULT);
-        timingGroup.add(halfTurnRow);
-        page.add(timingGroup);
-
-        // 4. Backdrop group
-        const backdropGroup = new Adw.PreferencesGroup({
-            title: 'Backdrop',
-            description: 'Surface visible behind the rotating desktop.',
-        });
-
-        const backdropModel = new Gtk.StringList();
-        for (const item of BACKDROP_STYLES)
-            backdropModel.append(item.label);
-
-        const backdropRow = new Adw.ComboRow({
-            title: 'Backdrop Style',
-            model: backdropModel,
-        });
-        const syncBackdrop = () => {
-            const id = settings.get_string('backdrop-style');
-            const idx = BACKDROP_STYLES.findIndex(item => item.id === id);
-            backdropRow.selected = idx >= 0 ? idx : 0;
-        };
-        syncBackdrop();
-        backdropRow.connect('notify::selected', () => {
-            const chosen = BACKDROP_STYLES[backdropRow.selected];
-            if (chosen && settings.get_string('backdrop-style') !== chosen.id)
-                settings.set_string('backdrop-style', chosen.id);
-        });
-        settings.connect('changed::backdrop-style', syncBackdrop);
-        backdropGroup.add(backdropRow);
-
-        const blurRadiusRow = new Adw.SpinRow({
-            title: 'Backdrop Blur Radius',
-            subtitle: 'Static Gaussian blur radius for the blurred screen or wallpaper backdrop.',
-            adjustment: new Gtk.Adjustment({
-                lower: 0,
-                upper: 120,
-                step_increment: 4,
-                page_increment: 16,
-            }),
-        });
-        settings.bind('backdrop-blur-radius', blurRadiusRow, 'value', Gio.SettingsBindFlags.DEFAULT);
-        backdropGroup.add(blurRadiusRow);
-
-        const brightnessRow = new Adw.SpinRow({
-            title: 'Backdrop Brightness',
-            subtitle: 'Dimming factor applied to the blurred screen or wallpaper backdrop.',
-            digits: 2,
-            adjustment: new Gtk.Adjustment({
-                lower: 0.1,
-                upper: 1.0,
-                step_increment: 0.05,
-                page_increment: 0.1,
-            }),
-        });
-        settings.bind('backdrop-brightness', brightnessRow, 'value', Gio.SettingsBindFlags.DEFAULT);
-        backdropGroup.add(brightnessRow);
-
-        page.add(backdropGroup);
+        page.add(layout);
         window.add(page);
     }
 }

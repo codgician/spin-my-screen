@@ -6,7 +6,6 @@ import {
     EASINGS,
     asymBell,
     clamp,
-    criticallyDampedSpring,
     cubicBezier,
     lerp,
     smoothstep,
@@ -59,9 +58,6 @@ test('motion: all EASINGS are monotonic and exact at 0 and 1', () => {
     }
     const linear = cubicBezier(0, 0, 1, 1);
     assertApprox(linear(0.37), 0.37, 1e-4);
-    const spring = criticallyDampedSpring(9);
-    assertEqual(spring(0), 0);
-    assertEqual(spring(1), 1);
 });
 
 test('geometry: signed rotation angle covers all transform pairs', () => {
@@ -112,24 +108,27 @@ test('preview: virtual tablet choreography starts at exact net 0° (zero frame-0
         });
 
         const timings = createPreviewTimings(360, angle);
-        const s0 = evaluatePreviewStage(0, timings, angle, 0.6);
+        const s0 = evaluatePreviewStage(0, timings, angle);
         const f0 = effect.evaluateFrame(s0.effectProgress, ctx, DEFAULT_CONFIG);
 
         // Net screen rotation at elapsed=0 must be 0° (pixel-identical to upright desktop!).
         assertApprox(s0.bezelRotZ + f0.clip.rotationZ + f0.oldLayer.rotationZ, 0, 1e-4, `net t=0 rot angle=${angle}`);
-        assertApprox(s0.bezelScale, 1.0, 1e-4, 't=0 full scale');
         assertApprox(s0.effectProgress, 0, 1e-4);
 
         // Right after hand turn completes, bezel rests at 0° while effect begins 0 -> 1.
-        const sTurnEnd = evaluatePreviewStage(timings.liftMs + timings.turnMs, timings, angle, 0.6);
+        const sTurnEnd = evaluatePreviewStage(timings.turnMs, timings, angle);
         assertApprox(sTurnEnd.bezelRotZ, 0, 1e-4);
-        assertApprox(sTurnEnd.bezelScale, 0.6, 1e-4);
         assertApprox(sTurnEnd.effectProgress, 0, 1e-4);
 
-        // End of effect reaches effectProgress=1; end of total fades overlay to 0.
-        const sHold = evaluatePreviewStage(timings.liftMs + timings.turnMs + timings.pauseMs + timings.effectMs, timings, angle, 0.6);
-        assertApprox(sHold.effectProgress, 1, 1e-4);
-        const sEnd = evaluatePreviewStage(timings.totalMs, timings, angle, 0.6);
-        assertApprox(sEnd.overlayOpacity, 0, 1e-4);
+        // End of effect reaches effectProgress=1 and holds it.
+        const effectEndMs = timings.turnMs + timings.pauseMs + timings.effectMs;
+        assertApprox(evaluatePreviewStage(effectEndMs, timings, angle).effectProgress, 1, 1e-4);
+        assertApprox(evaluatePreviewStage(timings.totalMs, timings, angle).effectProgress, 1, 1e-4);
+
+        // A turn that is not animated snaps to the new orientation after the pause.
+        const instant = createPreviewTimings(0, angle);
+        const instantStartMs = instant.turnMs + instant.pauseMs;
+        assertApprox(evaluatePreviewStage(instantStartMs - 1, instant, angle).effectProgress, 0, 1e-4);
+        assertApprox(evaluatePreviewStage(instantStartMs + 1, instant, angle).effectProgress, 1, 1e-4);
     }
 });

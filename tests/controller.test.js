@@ -189,14 +189,16 @@ test('controller: a compositor stall pauses the animation instead of skipping it
     // The first KMS commit after the rotation blocks the frame clock for 400 ms.
     platform.tickFrame(0);
     platform.tickFrame(400);
-    assertEqual(ctrl.state, State.PLAYING, 'one stalled frame must not finish a 360 ms animation');
     const ctx = createTurnContext({oldWidth: 2256, oldHeight: 1504, newWidth: 1504, newHeight: 2256, angle: 90});
-    const capped = getEffect('floating-card').evaluateFrame(MAX_FRAME_STEP_MS / 360, ctx, DEFAULT_CONFIG);
+    const durationMs = getEffect('floating-card').getDurationMs(ctx, DEFAULT_CONFIG);
+    assertEqual(ctrl.state, State.PLAYING, `one stalled frame must not finish a ${durationMs} ms animation`);
+    const capped = getEffect('floating-card').evaluateFrame(MAX_FRAME_STEP_MS / durationMs, ctx, DEFAULT_CONFIG);
     assertEqual(platform.events.at(-1), `apply:${capped.clip.rotationZ.toFixed(1)}`,
         `a stalled frame must advance only ${MAX_FRAME_STEP_MS} ms of animation`);
 
     // The rest of the animation still plays frame by frame.
-    assert(platform.runTimelineToEnd(60).frames > 15, 'remaining animation must still be played');
+    const remainingFrames = Math.floor((durationMs - MAX_FRAME_STEP_MS) / (1000 / 60));
+    assert(platform.runTimelineToEnd(60).frames >= remainingFrames, 'remaining animation must still be played');
     assertEqual(ctrl.state, State.IDLE);
 });
 

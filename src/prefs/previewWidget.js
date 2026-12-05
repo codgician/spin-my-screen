@@ -7,16 +7,14 @@ import GLib from 'gi://GLib';
 import Gtk from 'gi://Gtk';
 
 import {
+    animatesTurn,
     readSettingsConfig,
     resolveBackdropStyle,
 } from '../effects/catalog.js';
 import {getEffect, getEffectMeta} from '../effects/index.js';
 import {computeCoverScale, createTurnContext} from '../lib/geometry.js';
 import {clamp} from '../lib/motion.js';
-import {
-    createEmbeddedPreviewTimings,
-    evaluatePreviewStage,
-} from '../lib/previewChoreography.js';
+import {createPreviewTimings, evaluatePreviewStage} from '../lib/previewChoreography.js';
 import {computeRenderNeeds, layerBlurMix} from '../lib/renderNeeds.js';
 
 const MOCK_LONG = 360;
@@ -401,12 +399,8 @@ export class EmbeddedPreviewCard {
         });
         this.widget.connect('destroy', () => this.destroy());
 
-        this._updateDurationLabel();
+        this._updateTurn();
         this.scheduleReplay(180);
-    }
-
-    _readConfig() {
-        return readSettingsConfig(this._settings);
     }
 
     _rebuildSurfaces() {
@@ -442,8 +436,12 @@ export class EmbeddedPreviewCard {
         return cached;
     }
 
-    _currentTurn() {
-        const config = this._readConfig();
+    /**
+     * Evaluate the current settings once per replay: the turn context,
+     * timings, and pre-blur radius stay fixed while the preview plays.
+     */
+    _updateTurn() {
+        const config = readSettingsConfig(this._settings);
         const isQuarter = Math.abs(this._angle) === 90;
         const ctx = createTurnContext({
             oldWidth: MOCK_LONG,
@@ -454,20 +452,21 @@ export class EmbeddedPreviewCard {
             scale: 1,
         });
         const effect = getEffect(config.effect);
-        const meta = getEffectMeta(effect.id);
-        const effectDurationMs = effect.getDurationMs(ctx, config);
-        const timings = createEmbeddedPreviewTimings(effectDurationMs, this._angle);
-        const {layerBlurRadius} = computeRenderNeeds(effect, ctx, config);
-        return {config, ctx, effect, meta, effectDurationMs, timings, isQuarter, layerBlurRadius};
-    }
-
-    _updateDurationLabel() {
-        const {effectDurationMs} = this._currentTurn();
-        this._durationLabel.label = `${effectDurationMs} ms`;
+        // A turn that is not animated switches orientation in one frame.
+        const effectDurationMs = animatesTurn(this._angle, config) ? effect.getDurationMs(ctx, config) : 0;
+        this._turn = {
+            config,
+            ctx,
+            effect,
+            isQuarter,
+            timings: createPreviewTimings(effectDurationMs, this._angle),
+            layerBlurRadius: computeRenderNeeds(effect, ctx, config).layerBlurRadius,
+            backdropStyle: resolveBackdropStyle(getEffectMeta(effect.id), config),
+        };
+        this._durationLabel.label = effectDurationMs > 0 ? `${effectDurationMs} ms` : 'Not animated';
     }
 
     scheduleReplay(delayMs = 100) {
-        this._updateDurationLabel();
         if (this._replayTimeoutId) {
             GLib.source_remove(this._replayTimeoutId);
             this._replayTimeoutId = 0;
@@ -483,7 +482,7 @@ export class EmbeddedPreviewCard {
         this._stopTick();
         this._elapsedMs = 0;
         this._startTimeUs = null;
-        this._updateDurationLabel();
+        this._updateTurn();
         this._drawingArea.queue_draw();
 
         this._tickId = this._drawingArea.add_tick_callback((widget, frameClock) => {
@@ -491,12 +490,12 @@ export class EmbeddedPreviewCard {
             if (this._startTimeUs === null)
                 this._startTimeUs = nowUs;
 
-            const {timings} = this._currentTurn();
+            const {totalMs} = this._turn.timings;
             this._elapsedMs = (nowUs - this._startTimeUs) / 1000;
             widget.queue_draw();
 
-            if (this._elapsedMs >= timings.totalMs) {
-                this._elapsedMs = timings.totalMs;
+            if (this._elapsedMs >= totalMs) {
+                this._elapsedMs = totalMs;
                 this._tickId = 0;
                 return GLib.SOURCE_REMOVE;
             }
@@ -505,7 +504,7 @@ export class EmbeddedPreviewCard {
     }
 
     _draw(cr, areaW, areaH) {
-        const {config, ctx, effect, meta, timings, isQuarter, layerBlurRadius} = this._currentTurn();
+        const {config, ctx, effect, timings, isQuarter, layerBlurRadius, backdropStyle} = this._turn;
         const dark = this._styleManager.dark;
 
         // Subtle stage backdrop inside the Adwaita card
@@ -523,9 +522,8 @@ export class EmbeddedPreviewCard {
         cr.setSource(bgGrad);
         cr.paint();
 
-        const stage = evaluatePreviewStage(this._elapsedMs, timings, this._angle, 1.0);
+        const stage = evaluatePreviewStage(this._elapsedMs, timings, this._angle);
         const frame = effect.evaluateFrame(stage.effectProgress, ctx, config);
-        const backdropStyle = resolveBackdropStyle(meta, config);
 
         // Fit rotated tablet bezel comfortably inside the card at every intermediate angle
         const bezelPad = 14;

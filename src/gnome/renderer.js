@@ -8,6 +8,7 @@ import St from 'gi://St';
 import * as Background from 'resource:///org/gnome/shell/ui/background.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
+import {isBlurredBackdrop} from '../effects/catalog.js';
 import {ROUNDED_CLIP_MIN_RADIUS, layerBlurMix} from '../lib/renderNeeds.js';
 import {clamp} from '../lib/motion.js';
 import {LayerContent, blurTexture, primeLayerShaders} from './shaders.js';
@@ -144,7 +145,7 @@ export class ClutterRenderer {
      * end-state source is ever visible behind the card.
      */
     _createBackdrop(monitor, ctx, backdropStyle, config) {
-        if (backdropStyle !== 'blurred-frame' && backdropStyle !== 'blurred-wallpaper')
+        if (!isBlurredBackdrop(backdropStyle))
             return null;
 
         const backdrop = new Clutter.Actor({

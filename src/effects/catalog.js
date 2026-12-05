@@ -15,11 +15,11 @@ export const SETTINGS_SCHEMA = 'org.gnome.shell.extensions.spin-my-screen';
 export const DEFAULT_EFFECT_ID = 'floating-card';
 
 export const BACKDROP_STYLES = [
-    {id: 'auto', label: 'Automatic (Effect Default)'},
+    {id: 'auto', label: 'Preset Default'},
     {id: 'blurred-frame', label: 'Blurred Screen'},
     {id: 'blurred-wallpaper', label: 'Blurred Wallpaper'},
-    {id: 'dark', label: 'Dimmed Charcoal'},
-    {id: 'black', label: 'Pure Black'},
+    {id: 'dark', label: 'Charcoal'},
+    {id: 'black', label: 'Black'},
 ];
 
 export const DEFAULT_CONFIG = Object.freeze({
@@ -32,7 +32,7 @@ export const DEFAULT_CONFIG = Object.freeze({
     animateHalfTurn: true,
     cardDipScale: 0.86,
     cardCornerRadius: 28,
-    shortArcDegrees: 22,
+    shortArcDegrees: 20,
     motionBlurRadius: 5.0,
 });
 
@@ -78,28 +78,28 @@ export const EFFECT_CATALOG = Object.freeze([
     {
         id: 'floating-card',
         name: 'Floating Card',
-        summary: 'Lifts the desktop into a rounded morphing card over a blurred backdrop, matching GNOME Overview aesthetics.',
+        summary: 'Lifts the desktop into a rounded card that turns and reshapes to the new orientation.',
         defaultBackdrop: 'blurred-frame',
         tunables: ['cardDipScale', 'cardCornerRadius'],
     },
     {
         id: 'short-arc',
         name: 'Short-Arc Relay',
-        summary: 'ChromeOS-inspired crisp ~22° directional handoff with zero stretching and minimal edge exposure.',
+        summary: 'ChromeOS-style: the old screen swings out and fades as the new one swings in.',
         defaultBackdrop: 'blurred-frame',
         tunables: ['shortArcDegrees'],
     },
     {
         id: 'android-corotate',
         name: 'Co-Rotate & Soften',
-        summary: 'Android-style full-angle synchronized rotation with subtle zoom-through and velocity blur at peak spin.',
+        summary: 'Android-style: old and new screens turn the full angle together, softly blurred at peak speed.',
         defaultBackdrop: 'blurred-frame',
         tunables: ['motionBlurRadius'],
     },
     {
         id: 'optical-refocus',
         name: 'Optical Refocus',
-        summary: 'Calm blur-pulse depth refocus with a whisper-subtle directional tilt and zero corner clipping.',
+        summary: 'The old screen blurs away with a slight tilt while the new one comes into focus.',
         defaultBackdrop: 'dark',
         tunables: ['motionBlurRadius'],
     },
@@ -109,4 +109,14 @@ export function resolveBackdropStyle(effectMeta, config) {
     if (config.backdropStyle && config.backdropStyle !== 'auto')
         return config.backdropStyle;
     return effectMeta?.defaultBackdrop ?? 'blurred-frame';
+}
+
+/** Whether a resolved backdrop style uses the blur radius and brightness. */
+export function isBlurredBackdrop(backdropStyle) {
+    return backdropStyle === 'blurred-frame' || backdropStyle === 'blurred-wallpaper';
+}
+
+/** Whether a non-zero turn by `angle` degrees plays an animation. */
+export function animatesTurn(angle, config) {
+    return Math.abs(angle) !== 180 || config.animateHalfTurn;
 }

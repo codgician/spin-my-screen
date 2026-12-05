@@ -17,11 +17,11 @@ export const OpticalRefocusEffect = {
     requirements: Object.freeze({
         newFrame: true,
         waitForWindows: true,
-        defaultBackdrop: 'dark',
     }),
 
     getDurationMs(ctx, config) {
-        const base = ctx.isHalfTurn ? 290 : 260;
+        // GNOME Shell's ANIMATION_TIME (overview) for the 90° pace.
+        const base = ctx.isHalfTurn ? 300 : 250;
         return Math.round(base * clamp(config.durationScale ?? 1.0, 0.4, 3.0));
     },
 
@@ -32,7 +32,7 @@ export const OpticalRefocusEffect = {
         const tilt = ctx.isHalfTurn ? 7 : 5;
         const maxBlur = clamp((config.motionBlurRadius ?? 5.0) * 1.6, 0, 20) * unit;
 
-        const pOut = EASINGS.exitPush(subRange(u, 0.0, 0.46));
+        const pOut = EASINGS.fastOutLinearIn(subRange(u, 0.0, 0.46));
         const oldRot = ctx.angle - dir * tilt * pOut;
         const oldScale = lerp(1.0, 0.96, pOut);
         const oldBlur = maxBlur * pOut;
