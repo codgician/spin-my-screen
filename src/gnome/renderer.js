@@ -31,6 +31,12 @@ import {LayerContent, blurTexture, primeLayerShaders} from './shaders.js';
  * source is never transformed or faded (any such change re-blurs it), so it
  * blurs once per rotation; layers pre-blur their frames once per rotation
  * and only crossfade toward them while playing.
+ *
+ * While the opaque overlay covers the only monitor, everything stacked below
+ * it in Main.uiGroup (windows, panel, docks, other extensions' per-frame
+ * blurs) is culled with a zero opacity override, so each frame paints only
+ * the overlay. Nothing is hidden or re-allocated, so no relayout, strut or
+ * work-area change follows, and the override is lifted for stage captures.
  */
 export class ClutterRenderer {
     constructor() {
@@ -43,6 +49,8 @@ export class ClutterRenderer {
         this._oldActor = null;
         this._newActor = null;
         this._layerBlurRadius = 0;
+        // Culled actor -> its 'destroy' handler id.
+        this._culled = new Map();
         primeLayerShaders();
     }
 
@@ -115,6 +123,7 @@ export class ClutterRenderer {
         overlay.add_child(shadow);
         overlay.add_child(clip);
         Main.uiGroup.add_child(overlay);
+        this._cullUnderlay(overlay);
 
         this._overlay = overlay;
         this._backdrop = backdrop;
@@ -202,6 +211,8 @@ export class ClutterRenderer {
         // hiding the overlay for the new-frame capture would re-dirty (re-blur)
         // an already visible backdrop.
         this._backdrop?.show();
+        // Catch actors other extensions added while the layout settled.
+        this._cullUnderlay(this._overlay);
 
         this._layerBlurRadius = renderNeeds.layerBlurRadius;
         if (this._layerBlurRadius > 0) {
@@ -224,12 +235,41 @@ export class ClutterRenderer {
             return fn();
         const wasVisible = this._overlay.visible;
         this._overlay.hide();
+        for (const actor of this._culled.keys())
+            actor.set_opacity_override(-1);
         try {
             return fn();
         } finally {
+            for (const actor of this._culled.keys())
+                actor.set_opacity_override(0);
             if (wasVisible && this._overlay)
                 this._overlay.show();
         }
+    }
+
+    /**
+     * Skip painting everything below `overlay` in Main.uiGroup while it
+     * covers the only monitor (other monitors would show those actors).
+     */
+    _cullUnderlay(overlay) {
+        if (Main.layoutManager.monitors.length !== 1)
+            return;
+        for (const actor of Main.uiGroup.get_children()) {
+            if (actor === overlay)
+                break;
+            if (this._culled.has(actor))
+                continue;
+            actor.set_opacity_override(0);
+            this._culled.set(actor, actor.connect('destroy', () => this._culled.delete(actor)));
+        }
+    }
+
+    _uncullUnderlay() {
+        for (const [actor, destroyId] of this._culled) {
+            actor.disconnect(destroyId);
+            actor.set_opacity_override(-1);
+        }
+        this._culled.clear();
     }
 
     /**
@@ -313,6 +353,7 @@ export class ClutterRenderer {
     }
 
     destroy() {
+        this._uncullUnderlay();
         const overlay = this._overlay;
         this._overlay = null;
         this._bgManager?.destroy();
