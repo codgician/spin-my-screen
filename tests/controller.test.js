@@ -3,7 +3,10 @@
 
 import {assert, assertEqual, test} from './harness.js';
 import {DEFAULT_CONFIG} from '../src/effects/catalog.js';
+import {getEffect} from '../src/effects/index.js';
 import {RotationController, State} from '../src/core/controller.js';
+import {createTurnContext} from '../src/lib/geometry.js';
+import {MAX_FRAME_STEP_MS} from '../src/lib/motion.js';
 
 function createMockPlatform() {
     const events = [];
@@ -38,13 +41,23 @@ function createMockPlatform() {
             settleCallback = null;
             cb?.();
         },
-        tickFrame(progress, elapsedMs = 0) {
-            timelineCallbacks?.onFrame(progress, elapsedMs);
+        // Deliver one frame `deltaMs` after the previous one.
+        tickFrame(deltaMs) {
+            timelineCallbacks?.onFrame(deltaMs);
         },
-        completeTimeline() {
-            const cb = timelineCallbacks?.onComplete;
-            timelineCallbacks = null;
-            cb?.();
+        // Tick like Clutter's frame clock at `hz` (integer-ms deltas, first tick 0) until
+        // the controller cancels the ticker; returns frames delivered and real time elapsed.
+        runTimelineToEnd(hz) {
+            const periodMs = 1000 / hz;
+            let frames = 0;
+            let lastTickMs = 0;
+            while (timelineCallbacks && frames < 1000) {
+                const tickMs = Math.round(frames * periodMs);
+                timelineCallbacks.onFrame(tickMs - lastTickMs);
+                lastTickMs = tickMs;
+                frames++;
+            }
+            return {frames, elapsedMs: lastTickMs};
         },
         animationsEnabled() {
             return animations;
@@ -85,9 +98,9 @@ function createMockPlatform() {
                 events.push('cancelSettle');
             };
         },
-        startTimeline({connector, durationMs, onFrame, onComplete}) {
-            timelineCallbacks = {onFrame, onComplete};
-            events.push(`startTimeline:${connector}:${durationMs}`);
+        startTimeline({connector, onFrame}) {
+            timelineCallbacks = {onFrame};
+            events.push(`startTimeline:${connector}`);
             return () => {
                 timelineCancelled++;
                 timelineCallbacks = null;
@@ -124,16 +137,67 @@ test('controller: full lifecycle IDLE -> PENDING -> SETTLING -> PLAYING -> IDLE'
     platform.triggerSettled();
     assertEqual(ctrl.state, State.PLAYING);
     assert(platform.events.includes('captureUnderOverlay:new-frame-2'));
-    assert(platform.events.includes('startTimeline:eDP-1:360'), 'startTimeline must receive rotating connector');
+    assert(platform.events.includes('startTimeline:eDP-1'), 'startTimeline must receive rotating connector');
     // Default floating-card never blurs its layers, so nothing is pre-blurred.
     assert(platform.events.includes('prepare:frame-1->new-frame-2:blur=0'), 'preparePlayback must receive the run renderNeeds');
 
-    platform.tickFrame(0.5, 180);
-    platform.tickFrame(1.0, 360);
-    platform.completeTimeline();
+    platform.runTimelineToEnd(60);
+    assertEqual(platform.events.at(-3), 'apply:0.0', 'last applied pose must be the t=1 pose');
 
     assertEqual(ctrl.state, State.IDLE);
     assertEqual(platform.overlayMounted, false);
+});
+
+test('controller: animation lasts its duration at any refresh rate', () => {
+    const ctx = createTurnContext({oldWidth: 2256, oldHeight: 1504, newWidth: 1504, newHeight: 2256, angle: 90});
+    const durationMs = getEffect('floating-card').getDurationMs(ctx, DEFAULT_CONFIG);
+    for (const hz of [48, 60, 90, 120, 144, 165, 240]) {
+        const platform = createMockPlatform();
+        const ctrl = new RotationController({platform, getConfig: () => DEFAULT_CONFIG});
+        ctrl.onOrientationChanging({
+            connector: 'eDP-1',
+            angle: 90,
+            monitor: {x: 0, y: 0, width: 2256, height: 1504, scale: 1},
+        });
+        platform.setMonitor({x: 0, y: 0, width: 1504, height: 2256, scale: 1});
+        ctrl.onMonitorsChanged();
+        platform.triggerSettled();
+
+        const {frames, elapsedMs} = platform.runTimelineToEnd(hz);
+        const periodMs = 1000 / hz;
+        assert(elapsedMs >= durationMs && elapsedMs < durationMs + periodMs + 1,
+            `${hz} Hz: animation took ${elapsedMs} ms instead of ${durationMs} ms`);
+        assert(frames >= Math.floor(durationMs / periodMs), `${hz} Hz: only ${frames} frames rendered`);
+        assertEqual(platform.events.at(-3), 'apply:0.0', `${hz} Hz: last applied pose must be the t=1 pose`);
+        assertEqual(ctrl.state, State.IDLE);
+    }
+});
+
+test('controller: a compositor stall pauses the animation instead of skipping it', () => {
+    const platform = createMockPlatform();
+    const ctrl = new RotationController({platform, getConfig: () => DEFAULT_CONFIG});
+
+    ctrl.onOrientationChanging({
+        connector: 'eDP-1',
+        angle: 90,
+        monitor: {x: 0, y: 0, width: 2256, height: 1504, scale: 1},
+    });
+    platform.setMonitor({x: 0, y: 0, width: 1504, height: 2256, scale: 1});
+    ctrl.onMonitorsChanged();
+    platform.triggerSettled();
+
+    // The first KMS commit after the rotation blocks the frame clock for 400 ms.
+    platform.tickFrame(0);
+    platform.tickFrame(400);
+    assertEqual(ctrl.state, State.PLAYING, 'one stalled frame must not finish a 360 ms animation');
+    const ctx = createTurnContext({oldWidth: 2256, oldHeight: 1504, newWidth: 1504, newHeight: 2256, angle: 90});
+    const capped = getEffect('floating-card').evaluateFrame(MAX_FRAME_STEP_MS / 360, ctx, DEFAULT_CONFIG);
+    assertEqual(platform.events.at(-1), `apply:${capped.clip.rotationZ.toFixed(1)}`,
+        `a stalled frame must advance only ${MAX_FRAME_STEP_MS} ms of animation`);
+
+    // The rest of the animation still plays frame by frame.
+    assert(platform.runTimelineToEnd(60).frames > 15, 'remaining animation must still be played');
+    assertEqual(ctrl.state, State.IDLE);
 });
 
 test('controller: mid-flight interruption captures active visual frame BEFORE tearing down overlay', () => {
@@ -148,7 +212,8 @@ test('controller: mid-flight interruption captures active visual frame BEFORE te
     platform.setMonitor({x: 0, y: 0, width: 1504, height: 2256, scale: 1});
     ctrl.onMonitorsChanged();
     platform.triggerSettled();
-    platform.tickFrame(0.4, 140);
+    platform.tickFrame(0);
+    platform.tickFrame(140);
     assertEqual(ctrl.state, State.PLAYING);
 
     // User flips back mid-animation!
@@ -237,8 +302,8 @@ test('controller: onMonitorsChanging animates DisplayConfig rotations and ignore
     assertEqual(ctrl.state, State.SETTLING);
     platform.triggerSettled();
     assertEqual(ctrl.state, State.PLAYING);
-    assert(platform.events.includes('startTimeline:Meta-0:360'), 'DisplayConfig rotation must pass connector to startTimeline');
-    platform.completeTimeline();
+    assert(platform.events.includes('startTimeline:Meta-0'), 'DisplayConfig rotation must pass connector to startTimeline');
+    platform.runTimelineToEnd(60);
     assertEqual(ctrl.state, State.IDLE);
 
     // Non-rotation display change (e.g. resolution/scale change, deltaAngle === 0)

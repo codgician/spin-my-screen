@@ -290,20 +290,19 @@ export class MutterPlatformAdapter {
     }
 
     /**
+     * Tick every frame of the rotating output with the real time since the
+     * previous frame (ms) until cancelled; the controller owns animation time.
+     *
      * When the run queues one-time GPU work (a blurred backdrop FBO or
-     * pre-blurred layer frames), start the timeline only after one warm-up
-     * paint of the t=0 pose (identical to the frozen pose) so that work never
-     * eats animation time. Runs without any start immediately.
+     * pre-blurred layer frames), ticking starts only after one warm-up paint of
+     * the t=0 pose (identical to the frozen pose) so that work never eats
+     * animation time. Runs without any start immediately.
      */
-    startTimeline({connector, durationMs, onFrame, onComplete}) {
+    startTimeline({connector, onFrame}) {
         const overlay = this._renderer.overlay;
-        if (!overlay) {
-            onComplete();
-            return () => {};
-        }
-
-        const timeline = Clutter.Timeline.new_for_actor(overlay, durationMs);
-        timeline.set_progress_mode(Clutter.AnimationMode.LINEAR);
+        // Open-ended: a frame-clock ticker, not a duration.
+        const timeline = Clutter.Timeline.new_for_actor(overlay, 1000);
+        timeline.set_repeat_count(-1);
 
         let stopped = false;
         let afterPaintId = 0;
@@ -330,17 +329,9 @@ export class MutterPlatformAdapter {
                 timeline.start();
         };
 
-        const newFrameId = timeline.connect('new-frame', (clock, elapsedMs) => {
+        const newFrameId = timeline.connect('new-frame', clock => {
             if (!stopped)
-                onFrame(clock.get_progress(), elapsedMs);
-        });
-        const completedId = timeline.connect('completed', () => {
-            if (stopped)
-                return;
-            stopped = true;
-            timeline.disconnect(newFrameId);
-            timeline.disconnect(completedId);
-            onComplete();
+                onFrame(clock.get_delta());
         });
 
         if (!this._renderer.needsWarmup) {
@@ -373,7 +364,6 @@ export class MutterPlatformAdapter {
             stopped = true;
             disarmStart();
             timeline.disconnect(newFrameId);
-            timeline.disconnect(completedId);
             timeline.stop();
         };
     }

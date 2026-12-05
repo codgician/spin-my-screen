@@ -5,6 +5,7 @@ import {createTurnContext, dimensionsMatchRotation} from '../lib/geometry.js';
 import {DEFAULT_CONFIG, resolveBackdropStyle} from '../effects/catalog.js';
 import {getEffect, getEffectMeta} from '../effects/index.js';
 import {computeRenderNeeds} from '../lib/renderNeeds.js';
+import {advanceAnimationTime} from '../lib/motion.js';
 
 export const State = Object.freeze({
     IDLE: 'IDLE',
@@ -19,7 +20,8 @@ export const State = Object.freeze({
  * Orchestrates:
  *   IDLE -> PENDING (pre-rotation capture)
  *        -> SETTLING (freeze counter-rotated oldFrame + wait for Wayland resize)
- *        -> PLAYING (offscreen capture of newFrame, one warm-up frame, then timeline animation)
+ *        -> PLAYING (offscreen capture of newFrame, one warm-up frame, then animation
+ *           driven by stall-capped controller time)
  *        -> IDLE (full resource teardown)
  *
  * Uses a monotonic `runId` so stale async callbacks from aborted or interrupted
@@ -306,20 +308,18 @@ export class RotationController {
         // Apply initial frame deterministically before the first tick.
         this._platform.applyFrame(effect.evaluateFrame(0, ctx, config), ctx);
 
+        let elapsedMs = 0;
         this._cancelTimeline = this._platform.startTimeline({
             connector,
-            durationMs,
-            onFrame: (progress, elapsedMs) => {
+            onFrame: frameDeltaMs => {
                 if (runId !== this._runId || this._state !== State.PLAYING)
                     return;
-                const frame = effect.evaluateFrame(progress, ctx, config, elapsedMs);
-                this._platform.applyFrame(frame, ctx);
-            },
-            onComplete: () => {
-                if (runId !== this._runId)
+                elapsedMs = advanceAnimationTime(elapsedMs, frameDeltaMs);
+                const progress = Math.min(1, elapsedMs / durationMs);
+                this._platform.applyFrame(effect.evaluateFrame(progress, ctx, config), ctx);
+                if (progress < 1)
                     return;
-                this._cancelTimeline = null;
-                this._teardownOverlay();
+                this._abortActiveRunOnly();
                 this._state = State.IDLE;
             },
         });

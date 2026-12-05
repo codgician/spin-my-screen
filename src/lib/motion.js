@@ -115,6 +115,23 @@ export function criticallyDampedSpring(omega = 9.0) {
     };
 }
 
+/**
+ * Longest stretch of animation time (ms) one frame may advance. Frames at any
+ * refresh rate above 20 Hz stay below it, so normal playback follows real
+ * time; a compositor stall (the first KMS commit after a rotation, another
+ * extension's monitors-changed work, GC) then pauses the animation instead of
+ * skipping it, so it always plays in full.
+ */
+export const MAX_FRAME_STEP_MS = 50;
+
+/**
+ * Advance controller-owned animation time by one frame's real delta, capped
+ * at `MAX_FRAME_STEP_MS`.
+ */
+export function advanceAnimationTime(elapsedMs, frameDeltaMs) {
+    return elapsedMs + clamp(frameDeltaMs, 0, MAX_FRAME_STEP_MS);
+}
+
 export const EASINGS = {
     // Brisk responsive start with silky long settle (iPadOS / Fluent feel).
     smoothDecel: cubicBezier(0.2, 0.9, 0.25, 1.0),
