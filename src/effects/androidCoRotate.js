@@ -27,12 +27,12 @@ export const AndroidCoRotateEffect = {
 
     evaluateFrame(t, ctx, config) {
         const u = clamp(t, 0, 1);
-        const pRot = EASINGS.materialStandard(u);
-        const pMorph = EASINGS.aspectMorph(u);
+        // Rotation and aspect morph share one curve so the frame's shape tracks its angle.
+        const pTurn = EASINGS.spin(u);
         const surge = asymBell(u, 0.38);
 
-        const clipWidth = lerp(ctx.oldWidth, ctx.newWidth, pMorph);
-        const clipHeight = lerp(ctx.oldHeight, ctx.newHeight, pMorph);
+        const clipWidth = lerp(ctx.oldWidth, ctx.newWidth, pTurn);
+        const clipHeight = lerp(ctx.oldHeight, ctx.newHeight, pTurn);
         const zoomScale = 1 + 0.08 * surge;
 
         const oldCover = computeCoverScale(clipWidth, clipHeight, ctx.oldWidth, ctx.oldHeight);
@@ -55,7 +55,7 @@ export const AndroidCoRotateEffect = {
             clip: {
                 width: clipWidth,
                 height: clipHeight,
-                rotationZ: ctx.angle * (1 - pRot),
+                rotationZ: ctx.angle * (1 - pTurn),
                 scaleX: zoomScale,
                 scaleY: zoomScale,
                 cornerRadius: 12 * unit * surge,

@@ -258,7 +258,7 @@ function drawMockWindow(g, x, y, w, h, dark, title, kind) {
             ['#62a0ea', 'export const FloatingCardEffect = {'],
             ['#8ff0a4', '  id: "floating-card",'],
             ['#9aa3b2', '  evaluateFrame(t, ctx, config) {'],
-            ['#f9f06b', '    const pRot = EASINGS.smoothDecel(t);'],
+            ['#f9f06b', '    const pTurn = EASINGS.spin(t);'],
             ['#f9f06b', '    const dip  = asymBell(t, 0.36);'],
             ['#99c1f1', '    const scale = 1 - (1 - dipScale) * dip;'],
             ['#dc8add', '    return { backdrop, clip, oldLayer, newLayer };'],
@@ -267,7 +267,7 @@ function drawMockWindow(g, x, y, w, h, dark, title, kind) {
             ['#77767b', '// Seamless 60/120fps dual-texture rotation'],
             ['#8ff0a4', 'const cover = computeCoverScale(w, h, ow, oh);'],
             ['#f8e45c', 'const newOpacity = smoothstep(0.14, 0.56, t);'],
-            ['#99c1f1', 'clip.rotation_angle_z = angle * (1 - pRot);'],
+            ['#99c1f1', 'clip.rotation_angle_z = angle * (1 - pTurn);'],
         ];
         for (let i = 0; i < Math.min(maxLines, lines.length); i++) {
             const [color, text] = lines[i];

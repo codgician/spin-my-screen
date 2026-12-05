@@ -27,16 +27,16 @@ export const FloatingCardEffect = {
 
     evaluateFrame(t, ctx, config) {
         const u = clamp(t, 0, 1);
-        const pRot = EASINGS.smoothDecel(u);
-        const pMorph = EASINGS.aspectMorph(u);
+        // Rotation and aspect morph share one curve so the card's shape tracks its angle.
+        const pTurn = EASINGS.spin(u);
         const dip = asymBell(u, 0.36);
 
         const unit = ctx.unitScale ?? 1;
         const dipScale = clamp(config.cardDipScale ?? 0.86, 0.65, 1.0);
         const maxRadius = clamp(config.cardCornerRadius ?? 28, 0, 64) * unit;
 
-        const clipWidth = lerp(ctx.oldWidth, ctx.newWidth, pMorph);
-        const clipHeight = lerp(ctx.oldHeight, ctx.newHeight, pMorph);
+        const clipWidth = lerp(ctx.oldWidth, ctx.newWidth, pTurn);
+        const clipHeight = lerp(ctx.oldHeight, ctx.newHeight, pTurn);
         const cardScale = 1 - (1 - dipScale) * dip;
 
         const oldCover = computeCoverScale(clipWidth, clipHeight, ctx.oldWidth, ctx.oldHeight);
@@ -57,7 +57,7 @@ export const FloatingCardEffect = {
             clip: {
                 width: clipWidth,
                 height: clipHeight,
-                rotationZ: ctx.angle * (1 - pRot),
+                rotationZ: ctx.angle * (1 - pTurn),
                 scaleX: cardScale,
                 scaleY: cardScale,
                 cornerRadius: maxRadius * dip,

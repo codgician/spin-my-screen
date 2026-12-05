@@ -135,14 +135,14 @@ export function advanceAnimationTime(elapsedMs, frameDeltaMs) {
 export const EASINGS = {
     // Brisk responsive start with silky long settle (iPadOS / Fluent feel).
     smoothDecel: cubicBezier(0.2, 0.9, 0.25, 1.0),
-    // Material 3 standard emphasized decelerate.
-    materialStandard: cubicBezier(0.2, 0.0, 0.0, 1.0),
+    // Full-angle spins: moves on the first frame, then decelerates with peak
+    // angular velocity capped near 2x the average (~8 deg/frame for 90 deg in
+    // 360 ms at 60 Hz) so large turns never jump visibly between frames.
+    spin: cubicBezier(0.2, 0.3, 0.4, 1.0),
     // Gentle ease-in push for short-arc exit handoff.
     exitPush: cubicBezier(0.4, 0.0, 1.0, 1.0),
     // Ultra-silky arrival for short-arc & optical refocus enter phase.
     enterSettle: cubicBezier(0.14, 0.95, 0.25, 1.0),
-    // Morph progression for aspect ratio transitions.
-    aspectMorph: cubicBezier(0.24, 0.86, 0.28, 1.0),
     // Critically damped spring curve.
     spring: criticallyDampedSpring(8.5),
 };
